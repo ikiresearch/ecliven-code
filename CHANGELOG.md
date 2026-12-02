@@ -2,6 +2,20 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). El proyecto sigue [versionado semántico](https://semver.org/lang/es/).
 
+## [0.5.0] - 2026-12-02 (Beta)
+
+Primer hito **Beta** de Ecliven Code. Consolida el motor de comprensión de código, autocompletado, imágenes, skills, binario Linux estático y soporte completo para benchmarks.
+
+### Añadido
+
+- **Motor avanzado de comprensión de código:** análisis sintáctico con `tree-sitter` para Rust, Python, JS/TS y Go con rangos exactos, jerarquía de símbolos, referencias, grafo de llamadas y resolución de dependencias entre archivos. Nuevas herramientas: `read_symbol`, `find_references`, `call_graph`, `impact` y `outline`.
+- **Autocompletado, imágenes y skills:** lista de sugerencias y autocompletado con `Tab` para comandos `/` y sus argumentos; adjunto de imágenes (`/image` y `@ruta.png`) para proveedores API; skills reutilizables en `SKILL.md` con carga bajo demanda (`load_skill` y `/skills`).
+- **Modo benchmark y adaptador SWE-bench:** `--non-interactive`, exportación de trayectorias en JSON (`--trajectory`), `--max-iterations`, `scripts/run-benchmark.sh` y adaptador `benchmarks/swebench/run_swebench.py` para SWE-bench Lite / Verified.
+
+### Corregido
+
+- **Linux portable:** nuevo binario estático (`x86_64-unknown-linux-musl`) sin dependencia de glibc. `install.sh` lo usa por defecto con respaldo al binario glibc (ahora compilado en Ubuntu 22.04 / glibc 2.35).
+
 ## [0.4.2] - 2026-11-27
 
 ### Añadido
