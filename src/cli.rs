@@ -204,14 +204,29 @@ pub struct Cli {
     /// Run a single non-interactive prompt and print the response to stdout
     #[arg(short = 'r', long = "prompt")]
     pub prompt: Option<String>,
+
+    /// Unattended benchmark/CI mode: disables ask_user, auto-approves tools (unless --approval is set), skips update checks, and exits non-zero on error
+    #[arg(long = "non-interactive")]
+    pub non_interactive: bool,
+
+    /// Write a structured JSON trajectory (events, token usage, duration, status) to this file
+    #[arg(long = "trajectory")]
+    pub trajectory: Option<PathBuf>,
+
+    /// Override maximum agent tool iterations for this run
+    #[arg(long = "max-iterations")]
+    pub max_iterations: Option<usize>,
 }
 
 impl Cli {
     pub fn to_overrides(&self) -> CliOverrides {
+        let approval_mode = self.approval.map(Into::into).or_else(|| {
+            self.non_interactive.then_some(ApprovalMode::AutoAll)
+        });
         CliOverrides {
             provider: self.provider.map(Into::into),
             model: self.model.clone(),
-            approval_mode: self.approval.map(Into::into),
+            approval_mode,
             sandbox_mode: self.sandbox.map(Into::into),
             saver_mode: self.saver,
             trust_workspace: self.trust_workspace,

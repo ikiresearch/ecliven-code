@@ -7,6 +7,7 @@ use tokio::sync::mpsc;
 
 use ecliven_code::agent::session::Session;
 use ecliven_code::agent::store::{self, SessionStore};
+use ecliven_code::agent::trajectory::Trajectory;
 use ecliven_code::agent::{AgentEngine, AgentEvent, AgentOptions};
 use ecliven_code::ai::registry::build_provider;
 use ecliven_code::cli::{Cli, Commands};
@@ -142,27 +143,36 @@ async fn main() -> Result<()> {
         Some(Commands::Resume { id }) => Some(id.clone().unwrap_or_else(|| "last".into())),
         _ => cli.resume.clone(),
     };
-    let config = AppConfig::load(workspace_dir, &cli.to_overrides())?;
-    let config = resolve_workspace_trust(config, cli.prompt.is_some())?;
+    let mut config = AppConfig::load(workspace_dir, &cli.to_overrides())?;
+    if let Some(max_iter) = cli.max_iterations {
+        config.max_tool_iterations = max_iter.max(1);
+    }
+    let non_interactive = cli.non_interactive;
+    let trajectory_path = cli.trajectory;
+    let config = resolve_workspace_trust(config, cli.prompt.is_some() || non_interactive)?;
     let initial_swarm: Option<SwarmDomain> = cli.swarm.map(Into::into);
     let initial_scope = cli.scope;
 
     if let Some(prompt) = cli.prompt {
-        let update_task = tokio::spawn(updater::check_for_update());
+        let update_task = (!non_interactive).then(|| tokio::spawn(updater::check_for_update()));
         let res = if let Some(domain) = initial_swarm {
-            run_headless_swarm(config, domain, initial_scope, prompt).await
+            run_headless_swarm(config, domain, initial_scope, prompt, non_interactive).await
         } else {
-            run_headless(config, prompt, resume).await
+            run_headless(config, prompt, resume, non_interactive, trajectory_path).await
         };
-        if let Ok(Ok(Ok(UpdateStatus::Available { current, latest }))) =
-            tokio::time::timeout(std::time::Duration::from_millis(500), update_task).await
-        {
-            eprintln!(
-                "\n[ecliven] v{current} is outdated -> v{} available! Run 'ecliven update' to upgrade.",
-                latest.version
-            );
+        if let Some(task) = update_task {
+            if let Ok(Ok(Ok(UpdateStatus::Available { current, latest }))) =
+                tokio::time::timeout(std::time::Duration::from_millis(500), task).await
+            {
+                eprintln!(
+                    "\n[ecliven] v{current} is outdated -> v{} available! Run 'ecliven update' to upgrade.",
+                    latest.version
+                );
+            }
         }
         res
+    } else if non_interactive {
+        anyhow::bail!("--non-interactive requires --prompt <PROMPT>");
     } else {
         ecliven_code::tui::run_tui(config, initial_swarm, initial_scope, cli.setup, resume).await
     }
@@ -202,7 +212,13 @@ fn resolve_workspace_trust(config: AppConfig, headless: bool) -> Result<AppConfi
     }
 }
 
-async fn run_headless(config: AppConfig, prompt: String, resume: Option<String>) -> Result<()> {
+async fn run_headless(
+    config: AppConfig,
+    prompt: String,
+    resume: Option<String>,
+    non_interactive: bool,
+    trajectory_path: Option<std::path::PathBuf>,
+) -> Result<()> {
     let (provider, note) = ecliven_code::ai::router::select_provider(&config, &prompt)?;
     if let Some(note) = note {
         eprintln!("[ecliven] {note}");
@@ -211,9 +227,20 @@ async fn run_headless(config: AppConfig, prompt: String, resume: Option<String>)
     for err in &conns.errors {
         eprintln!("[mcp] {err}");
     }
+    let mut registry = ToolRegistry::with_extra_tools(&conns.tools);
+    if non_interactive {
+        registry.remove(ecliven_code::tools::ask::ASK_USER_TOOL_NAME);
+    }
+    let mut trajectory = Trajectory::start(
+        provider.name(),
+        provider.model(),
+        &config.workspace_dir,
+        non_interactive,
+        prompt.clone(),
+    );
     let engine = AgentEngine::new(
         provider,
-        Arc::new(ToolRegistry::with_extra_tools(&conns.tools)),
+        Arc::new(registry),
         config.tool_context(),
         AgentOptions {
             max_tokens: config.max_tokens,
@@ -263,13 +290,15 @@ async fn run_headless(config: AppConfig, prompt: String, resume: Option<String>)
         session
     });
 
+    let mut turn_error: Option<String> = None;
     while let Some(event) = rx.recv().await {
         match event {
             AgentEvent::AssistantDelta(chunk) => {
                 print!("{chunk}");
                 let _ = io::stdout().flush();
             }
-            AgentEvent::AssistantFinished { .. } => {
+            AgentEvent::AssistantFinished { content, usage } => {
+                trajectory.record_assistant(&content, usage.as_ref());
                 println!();
             }
             AgentEvent::ToolApprovalRequested {
@@ -278,7 +307,11 @@ async fn run_headless(config: AppConfig, prompt: String, resume: Option<String>)
                 respond_to,
                 ..
             } => {
-                let approved = prompt_cli_approval(&tool_name, &preview.summary, preview.diff);
+                let approved = if non_interactive {
+                    false
+                } else {
+                    prompt_cli_approval(&tool_name, &preview.summary, preview.diff)
+                };
                 let _ = respond_to.send(approved);
             }
             AgentEvent::UserQuestionRequested {
@@ -288,21 +321,31 @@ async fn run_headless(config: AppConfig, prompt: String, resume: Option<String>)
                 respond_to,
                 ..
             } => {
-                let answer = prompt_cli_question(&question, &options, allow_multiple);
+                let answer = if non_interactive {
+                    "Non-interactive run: no user available; proceed with your best judgment."
+                        .to_string()
+                } else {
+                    prompt_cli_question(&question, &options, allow_multiple)
+                };
                 let _ = respond_to.send(answer);
             }
             AgentEvent::ToolStarted { tool_name, summary } => {
+                trajectory.record_tool_start(&tool_name, &summary);
                 eprintln!("[tool:{tool_name}] {summary}");
             }
             AgentEvent::ToolCompleted { tool_name, output } => {
+                trajectory.record_tool_result(&tool_name, output.is_error, &output.content);
                 if output.is_error {
                     eprintln!("[tool:{tool_name}:error] {}", output.content);
                 }
             }
             AgentEvent::Error(err) => {
+                trajectory.record_error(&err);
+                turn_error = Some(err.clone());
                 eprintln!("Error: {err}");
             }
             AgentEvent::Notice(msg) => {
+                trajectory.record_notice(&msg);
                 eprintln!("[ecliven] {msg}");
             }
             AgentEvent::TurnComplete => break,
@@ -310,11 +353,21 @@ async fn run_headless(config: AppConfig, prompt: String, resume: Option<String>)
     }
 
     let session = handle.await.ok();
+    if let Some(ref path) = trajectory_path {
+        if let Err(err) = trajectory.write_to(path) {
+            eprintln!("[ecliven] Warning: trajectory could not be written: {err}");
+        }
+    }
     if let Some(err) = session.and_then(|mut s| s.take_persist_error()) {
         eprintln!("[ecliven] Warning: session could not be saved: {err}");
     }
     if let Some(id) = session_id {
         eprintln!("[ecliven] Session {id} saved. Continue with: ecliven resume {id}");
+    }
+    if non_interactive {
+        if let Some(err) = turn_error {
+            anyhow::bail!("{err}");
+        }
     }
     Ok(())
 }
@@ -324,6 +377,7 @@ async fn run_headless_swarm(
     domain: SwarmDomain,
     target_scope: Option<String>,
     prompt: String,
+    non_interactive: bool,
 ) -> Result<()> {
     let provider = build_provider(&config)?;
     let mixed = ecliven_code::ai::router::swarm_providers(&config);
@@ -392,7 +446,11 @@ async fn run_headless_swarm(
                 respond_to,
                 ..
             } => {
-                let approved = prompt_cli_approval(&tool_name, &preview.summary, preview.diff);
+                let approved = if non_interactive {
+                    false
+                } else {
+                    prompt_cli_approval(&tool_name, &preview.summary, preview.diff)
+                };
                 let _ = respond_to.send(approved);
             }
             SwarmEvent::ToolStarted { tool_name, summary } => {

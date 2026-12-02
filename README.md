@@ -345,6 +345,23 @@ cargo deny check
 
 Guia completa en [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## Ejecucion en benchmarks (modo desatendido)
+
+Para harnesses de evaluacion o CI sin intervencion humana:
+
+```bash
+ecliven --dir /ruta/al/repo \
+  --non-interactive \
+  --sandbox workspace-write \
+  --max-iterations 40 \
+  --trajectory /tmp/trajectory.json \
+  --prompt "Resuelve el fallo en los tests de autenticacion"
+```
+
+- `--non-interactive`: oculta la herramienta `ask_user`, activa aprobacion automatica dentro del sandbox (salvo que pases `--approval`), omite comprobaciones de actualizacion y devuelve codigo de salida distinto de 0 si el turno termina en error.
+- `--trajectory <ruta>`: guarda un JSON con proveedor, modelo, duracion, uso de tokens, eventos de herramientas, respuesta final y estado (`success` / `error`).
+- `scripts/run-benchmark.sh`: wrapper minimo para invocar Ecliven desde suites de evaluacion externas.
+
 ## Seguridad
 
 Reporta vulnerabilidades en privado desde [Security -> Report a vulnerability](https://github.com/ikiresearch/ecliven-code/security/advisories/new), nunca en un issue publico. Alcance, plazos y como verificar un release en [SECURITY.md](SECURITY.md).
