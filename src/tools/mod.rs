@@ -360,6 +360,7 @@ impl ToolRegistry {
         self.register(Arc::new(knowledge::CallGraphTool));
         self.register(Arc::new(knowledge::ImpactTool));
         self.register(Arc::new(knowledge::MemorySearchTool));
+        self.register(Arc::new(knowledge::LoadSkillTool));
         if writable {
             self.register(Arc::new(knowledge::MemorySaveTool));
             self.register(Arc::new(knowledge::UpdatePlanTool));
