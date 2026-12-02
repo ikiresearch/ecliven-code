@@ -282,7 +282,8 @@ impl PendingQuestion {
                         .options
                         .iter()
                         .zip(&self.checked)
-                        .filter_map(|(opt, &c)| c.then(|| opt.clone()))
+                        .filter(|&(_, &c)| c)
+                        .map(|(opt, _)| opt.clone())
                         .collect();
                     chosen.push(custom.to_string());
                     return Some(chosen.join(", "));
@@ -298,7 +299,8 @@ impl PendingQuestion {
                 .options
                 .iter()
                 .zip(&self.checked)
-                .filter_map(|(opt, &c)| c.then(|| opt.clone()))
+                .filter(|&(_, &c)| c)
+                .map(|(opt, _)| opt.clone())
                 .collect();
             if !custom.is_empty() {
                 chosen.push(custom.to_string());

@@ -331,6 +331,12 @@ impl ToolRegistry {
         self.tools.insert(name, tool);
     }
 
+    pub fn remove(&mut self, name: &str) {
+        if self.tools.remove(name).is_some() {
+            self.order.retain(|n| n != name);
+        }
+    }
+
     pub fn default_registry() -> Self {
         let mut reg = Self::new();
         reg.register(Arc::new(fs::ReadFileTool));

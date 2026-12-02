@@ -4,6 +4,7 @@ pub mod instructions;
 pub mod session;
 pub mod store;
 pub mod system_prompt;
+pub mod trajectory;
 
 use std::sync::Arc;
 
