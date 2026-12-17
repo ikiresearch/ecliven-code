@@ -16,6 +16,8 @@ name = "ecliven"
 path = "src/main.rs"
 
 [dependencies]
+uuid = { version = '1', features = ['v4'] }
+time = { version = '0.3', features = ['formatting'] }
 tempfile = "3.13"
 anyhow = "1.0"
 async-trait = "0.1"

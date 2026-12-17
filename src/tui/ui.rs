@@ -1491,7 +1491,7 @@ fn render_onboarding_wizard(
                     on_style,
                 )),
                 Line::from(Span::styled(
-                    "       Reporta solo version, sistema operativo y fallos tecnicos anonimos.",
+                    "       Inicio de sesion, ID aleatorio, version, sistema y arquitectura.",
                     Theme::footer_hint(),
                 )),
                 Line::from(""),

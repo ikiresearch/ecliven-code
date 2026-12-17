@@ -4,6 +4,7 @@ pub mod eclipse;
 pub mod keybindings;
 pub mod mouse;
 pub mod onboarding;
+mod telemetry;
 pub mod theme;
 pub mod ui;
 
@@ -91,8 +92,13 @@ async fn event_loop(
     app.prefetch_models(ui_tx.clone());
     app.announce_workspace_trust();
     app.start_mcp(ui_tx.clone());
+    let mut metrics = telemetry::Session::default();
 
     loop {
+        metrics.update(
+            app.prefs.telemetry_enabled && !app.prefs.needs_onboarding(),
+            app.onboarding.is_none(),
+        );
         terminal.draw(|frame| ui::render(frame, app))?;
 
         if app.should_quit {

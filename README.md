@@ -387,3 +387,7 @@ Disponible bajo cualquiera de estas licencias, a tu eleccion:
 - [MIT](LICENSE-MIT)
 
 Salvo que indiques lo contrario, cualquier contribucion que envies para incluirla en el proyecto se licencia de la misma forma, sin terminos adicionales.
+
+### Optional usage telemetry
+
+Telemetry is off by default. Use /telemetry on or the setup wizard to opt in, and /telemetry off to stop. The interactive client sends one session_start event per launch when enabled, or when you opt in during a session. The HTTPS destination is https://gateway.ecliven.com/v1/events. The payload contains a random installation UUID, app version, OS, architecture, event name and UTC timestamp. It excludes prompts, code, paths, account details and credentials. To reset the identifier, close the app and delete telemetry-id next to preferences.toml.
