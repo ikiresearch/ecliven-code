@@ -2,6 +2,13 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). El proyecto sigue [versionado semántico](https://semver.org/lang/es/).
 
+## [Sin publicar]
+
+### Añadido
+
+- La telemetría opcional incluye ahora el proveedor preferido, el modelo y el modo de aprobación al iniciar la sesión.
+- Nuevo evento `model_usage`: tokens de entrada, salida y caché, y número de peticiones por proveedor y modelo. Se envía cada cinco minutos y al salir (con un límite de 1,5 s). Los nombres de modelo que no son identificadores públicos simples se envían como `custom`.
+
 ## [0.5.1] - 2026-12-17 (Beta)
 
 ### Añadido

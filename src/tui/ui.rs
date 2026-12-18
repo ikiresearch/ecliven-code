@@ -1491,7 +1491,7 @@ fn render_onboarding_wizard(
                     on_style,
                 )),
                 Line::from(Span::styled(
-                    "       Inicio de sesion, ID aleatorio, version, sistema y arquitectura.",
+                    "       Inicio, ID aleatorio, version, sistema, proveedor, modelo y tokens.",
                     Theme::footer_hint(),
                 )),
                 Line::from(""),
