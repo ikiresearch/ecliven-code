@@ -2,6 +2,18 @@
 
 Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). El proyecto sigue [versionado semántico](https://semver.org/lang/es/).
 
+## [0.5.1] - 2026-12-17 (Beta)
+
+### Añadido
+
+- La telemetría opcional envía un evento al iniciar una sesión interactiva o al activarla. Incluye un identificador aleatorio de instalación, versión, sistema operativo, arquitectura y hora UTC. No incluye código, prompts, rutas ni credenciales.
+- Se respeta la preferencia guardada. En instalaciones nuevas viene desactivada. Usa `/telemetry status`, `/telemetry on` o `/telemetry off` para consultarla o cambiarla.
+- El envío a `https://gateway.ecliven.com/v1/events` se realiza en segundo plano con un límite de cuatro segundos.
+
+### Mantenimiento
+
+- Actualización de Serde y serde_json.
+
 ## [0.5.0] - 2026-12-02 (Beta)
 
 Primer hito **Beta** de Ecliven Code. Consolida el motor de comprensión de código, autocompletado, imágenes, skills, binario Linux estático y soporte completo para benchmarks.
