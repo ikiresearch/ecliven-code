@@ -338,6 +338,8 @@ pub struct App {
     pub started_at: Instant,
     pub total_input_tokens: u32,
     pub total_cache_read_tokens: u32,
+    /// Pending anonymous usage (opt-in telemetry), flushed by the event loop.
+    pub(super) usage_tally: super::telemetry::UsageTally,
     pub total_output_tokens: u32,
     pub available_update: Option<ReleaseInfo>,
     pub detected_clis: Vec<DetectedCli>,
@@ -444,6 +446,7 @@ impl App {
             started_at: Instant::now(),
             total_input_tokens: 0,
             total_cache_read_tokens: 0,
+            usage_tally: Default::default(),
             total_output_tokens: 0,
             available_update: None,
             detected_clis: detect_installed_clis(),
@@ -1924,6 +1927,25 @@ impl App {
         }
     }
 
+    /// Counts a model response towards opt-in telemetry; a no-op when it is off.
+    fn record_usage(&mut self, usage: &crate::ai::TokenUsage) {
+        if self.prefs.telemetry_enabled {
+            self.usage_tally.record(
+                self.config.active_provider.as_str(),
+                &self.config.active_settings().model,
+                usage,
+            );
+        }
+    }
+
+    pub(super) fn telemetry_start(&self) -> super::telemetry::Start {
+        super::telemetry::Start {
+            provider: self.config.active_provider.as_str(),
+            model: self.config.active_settings().model.clone(),
+            approval: format!("{:?}", self.config.approval_mode).to_ascii_lowercase(),
+        }
+    }
+
     fn handle_agent_event(&mut self, section: WorkspaceSection, event: AgentEvent) {
         match event {
             AgentEvent::AssistantDelta(chunk) => {
@@ -1942,6 +1964,7 @@ impl App {
                 }
                 st.auto_scroll = true;
                 if let Some(u) = usage {
+                    self.record_usage(&u);
                     self.total_input_tokens =
                         self.total_input_tokens.saturating_add(u.input_tokens);
                     self.total_output_tokens =
@@ -2078,6 +2101,7 @@ impl App {
                     st.auto_scroll = true;
                 }
                 if let Some(u) = usage {
+                    self.record_usage(&u);
                     self.total_input_tokens =
                         self.total_input_tokens.saturating_add(u.input_tokens);
                     self.total_output_tokens =
@@ -2113,6 +2137,7 @@ impl App {
                 }
                 st.auto_scroll = true;
                 if let Some(u) = usage {
+                    self.record_usage(&u);
                     self.total_input_tokens =
                         self.total_input_tokens.saturating_add(u.input_tokens);
                     self.total_output_tokens =
@@ -2322,7 +2347,7 @@ impl App {
                     self.prefs.telemetry_enabled = true;
                     self.save_preferences();
                     self.active_state_mut().entries.push(ChatEntry::System(
-                        "Telemetry enabled (anonymous usage metrics only; no code or prompts)."
+                        "Telemetry enabled (provider, model, token counts and basic system info; no code or prompts)."
                             .into(),
                     ));
                 }

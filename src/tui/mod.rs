@@ -95,10 +95,14 @@ async fn event_loop(
     let mut metrics = telemetry::Session::default();
 
     loop {
-        metrics.update(
-            app.prefs.telemetry_enabled && !app.prefs.needs_onboarding(),
-            app.onboarding.is_none(),
-        );
+        let telemetry_on = app.prefs.telemetry_enabled && !app.prefs.needs_onboarding();
+        let telemetry_ready = app.onboarding.is_none();
+        metrics.update(telemetry_on, telemetry_ready, || app.telemetry_start());
+        if telemetry_on {
+            metrics.flush_due(telemetry_ready, &mut app.usage_tally);
+        } else {
+            app.usage_tally.clear();
+        }
         terminal.draw(|frame| ui::render(frame, app))?;
 
         if app.should_quit {
@@ -206,6 +210,10 @@ async fn event_loop(
         }
     }
 
+    let telemetry_on = app.prefs.telemetry_enabled && !app.prefs.needs_onboarding();
+    metrics
+        .finish(telemetry_on && app.onboarding.is_none(), &mut app.usage_tally)
+        .await;
     Ok(())
 }
 
