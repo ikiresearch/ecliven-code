@@ -4,6 +4,14 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). E
 
 ## [Sin publicar]
 
+## [0.5.2] - 2026-12-24 (Beta)
+
+### Seguridad
+
+- El `git status` automático de cada turno se ejecuta ahora con `core.fsmonitor` y la caché de archivos sin seguimiento desactivados, dentro del sandbox en solo lectura y sin red. En macOS, el perfil de Seatbelt de `workspace-write` niega la escritura en `.git`.
+- Los nombres de modelo de los CLI externos se pasan como `--model=<valor>` y se rechazan si empiezan por `-` o contienen espacios.
+- Workspace Trust cubre ahora `provider`, `model`, `providers.*.model`, `[router]`, `swarm.workers`, `swarm.lead` y `sandbox_network = true`.
+
 ### Añadido
 
 - La telemetría opcional incluye ahora el proveedor preferido, el modelo y el modo de aprobación al iniciar la sesión.
