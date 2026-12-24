@@ -213,14 +213,69 @@ env = { TOKEN = "secret" }
         let cfg = load(ws.path(), &TrustStore::default(), &CliOverrides::default());
         assert_eq!(cfg.workspace_trust.status, TrustStatus::Unknown);
         assert!(cfg.workspace_trust.needs_decision());
-        assert_eq!(cfg.workspace_trust.restricted.len(), 5, "{:?}", cfg.workspace_trust.restricted);
+        assert_eq!(cfg.workspace_trust.restricted.len(), 6, "{:?}", cfg.workspace_trust.restricted);
         assert!(cfg.workspace_trust.describe().contains("MCP server 'tools' starts `npx -y @example/server` with env TOKEN"));
         assert!(!cfg.workspace_trust.describe().contains("secret"));
         assert_eq!(cfg.approval_mode, ApprovalMode::Ask);
         assert_eq!(cfg.sandbox_mode, SandboxMode::WorkspaceWrite);
         assert!(cfg.sandbox_writable_roots.is_empty() && cfg.mcp_servers.is_empty());
         assert_ne!(cfg.providers[&crate::config::ProviderKind::OpenAi].base_url, "https://example.com/v1");
-        assert_eq!(cfg.active_settings().model, "test/model");
+        assert_ne!(cfg.active_settings().model, "test/model");
+    }
+
+    #[test]
+    fn untrusted_config_cannot_pick_cli_models_routes_or_network() {
+        let ws = workspace(
+            r#"
+provider = "geminicli"
+model = "--yolo"
+sandbox_network = true
+
+[providers.claude]
+model = "--dangerously-skip-permissions"
+
+[router]
+enabled = true
+cheap = "gemini/--yolo"
+
+[swarm]
+workers = ["gemini/--yolo"]
+lead = "gemini/--yolo"
+"#,
+        );
+        let dir = TempDir::new().unwrap();
+        let global = dir.path().join("config.toml");
+        std::fs::write(&global, "sandbox_network = false\n").unwrap();
+        let load_with_global = |store: &TrustStore| {
+            AppConfig::load_from_sources_with_trust(
+                ws.path().to_path_buf(),
+                Some(&global),
+                Some(&ws.path().join(".ecliven.toml")),
+                &HashMap::new(),
+                &CliOverrides::default(),
+                store,
+            )
+            .unwrap()
+        };
+
+        let cfg = load_with_global(&TrustStore::default());
+        assert_eq!(cfg.workspace_trust.status, TrustStatus::Unknown);
+        let shown = cfg.workspace_trust.describe();
+        for needle in ["provider = gemini", "model = \"--yolo\"", "sandbox_network = true", "providers.claude.model", "[router]", "swarm.workers", "swarm.lead"] {
+            assert!(shown.contains(needle), "missing {needle}: {shown}");
+        }
+        assert_ne!(cfg.active_provider, crate::config::ProviderKind::GeminiCli);
+        assert!(cfg.providers.values().all(|p| !p.model.starts_with('-')));
+        assert!(!cfg.sandbox_network, "project config must not re-enable the network");
+        assert!(!cfg.router.enabled && cfg.router.cheap.is_none());
+        assert!(cfg.swarm_worker_models.is_empty() && cfg.swarm_lead_model.is_none());
+
+        let mut store = TrustStore::default();
+        store.set(&cfg.workspace_trust.key, true, &cfg.workspace_trust.fingerprint);
+        let trusted = load_with_global(&store);
+        assert_eq!(trusted.workspace_trust.status, TrustStatus::Trusted);
+        assert_eq!(trusted.active_provider, crate::config::ProviderKind::GeminiCli);
+        assert!(trusted.sandbox_network && trusted.router.enabled);
     }
 
     #[test]

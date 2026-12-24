@@ -202,10 +202,11 @@ impl AgentEngine {
         };
         let ws = self.tool_ctx.workspace_root.clone();
         let prompt = user_input.clone();
+        let helper = self.tool_ctx.sandbox.helper_exe.clone();
         let brief = tokio::task::spawn_blocking(move || {
             let mut project = crate::knowledge::KnowledgeStore::open(&ws)?;
             let user = crate::knowledge::KnowledgeStore::open_user().ok();
-            crate::knowledge::build_brief(&mut project, user.as_ref(), &prompt, opts)
+            crate::knowledge::build_brief(&mut project, user.as_ref(), &prompt, opts, helper.as_deref())
         })
         .await
         .map_err(|e| e.to_string())
