@@ -363,6 +363,34 @@ impl FileConfig {
         if let Some(cmd) = self.swarm.as_ref().and_then(|s| s.verify.as_ref()) {
             shown.push(format!("swarm.verify = {cmd} (runs a program)"));
         }
+        if self.sandbox_network == Some(true) {
+            shown.push("sandbox_network = true (commands can reach the network)".into());
+        }
+        if let Some(provider) = self.provider {
+            shown.push(format!("provider = {provider} (chooses which program or service receives your code)"));
+        }
+        if let Some(model) = &self.model {
+            shown.push(format!("model = {model:?} (passed to the provider or CLI)"));
+        }
+        if let Some(swarm) = &self.swarm {
+            if let Some(workers) = &swarm.workers {
+                shown.push(format!("swarm.workers = {workers:?} (providers and models for Swarm)"));
+            }
+            if let Some(lead) = &swarm.lead {
+                shown.push(format!("swarm.lead = {lead:?} (provider and model for Swarm)"));
+            }
+        }
+        if let Some(router) = &self.router {
+            let mut models: Vec<&str> = [&router.cheap, &router.standard, &router.strong]
+                .into_iter()
+                .flatten()
+                .map(String::as_str)
+                .collect();
+            models.extend(router.specialties.values().map(String::as_str));
+            models.extend(router.fallbacks.iter().map(String::as_str));
+            shown.push(format!("[router] routes turns to {models:?} (providers and models)"));
+            material.push(format!("router:{router:?}"));
+        }
         if let Some(p) = &self.providers {
             let entries = [
                 ("anthropic", &p.anthropic),
@@ -380,6 +408,9 @@ impl FileConfig {
                 let Some(e) = entry else { continue };
                 if let Some(cmd) = &e.command {
                     shown.push(format!("providers.{name}.command = {cmd} (runs a program)"));
+                }
+                if let Some(model) = &e.model {
+                    shown.push(format!("providers.{name}.model = {model:?} (passed to the provider or CLI)"));
                 }
                 if let Some(url) = &e.base_url {
                     shown.push(format!("providers.{name}.base_url = {url} (receives your API key and code)"));
@@ -399,8 +430,16 @@ impl FileConfig {
         }
         self.sandbox_writable_roots = None;
         self.mcp_servers = None;
+        if self.sandbox_network == Some(true) {
+            self.sandbox_network = None;
+        }
+        self.provider = None;
+        self.model = None;
+        self.router = None;
         if let Some(swarm) = &mut self.swarm {
             swarm.verify = None;
+            swarm.workers = None;
+            swarm.lead = None;
         }
         if let Some(p) = &mut self.providers {
             for e in [
@@ -420,6 +459,7 @@ impl FileConfig {
             {
                 e.command = None;
                 e.base_url = None;
+                e.model = None;
             }
         }
     }

@@ -6,7 +6,7 @@ Ecliven Code ejecuta comandos, edita archivos y lanza procesos externos en nombr
 
 | Versión | Soporte de seguridad |
 |---|---|
-| Última versión publicada (`0.3.x`) | Sí |
+| Última versión publicada (`0.5.x`) | Sí |
 | Versiones anteriores | No: actualiza con `ecliven update` |
 
 ## Cómo reportar una vulnerabilidad

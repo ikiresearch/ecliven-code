@@ -155,6 +155,10 @@ impl ExternalCliProvider {
     fn build_command_and_args(&self, prompt: &str) -> Result<(String, Vec<String>, bool), AiError> {
         let custom_model = (!self.model.trim().is_empty() && self.model != "default")
             .then_some(self.model.as_str());
+        if let Some(m) = custom_model {
+            validate_cli_model(m)?;
+        }
+        let model_flag = |m: &str| format!("--model={m}");
 
         match self.kind {
             ProviderKind::CodexCli => {
@@ -170,8 +174,7 @@ impl ExternalCliProvider {
                     self.sandbox.as_str().to_string(),
                 ];
                 if let Some(m) = custom_model {
-                    args.push("-m".to_string());
-                    args.push(m.to_string());
+                    args.push(model_flag(m));
                 }
                 args.push("-".to_string());
                 Ok((self.binary_or_cmd.clone(), args, true))
@@ -179,8 +182,7 @@ impl ExternalCliProvider {
             ProviderKind::AgyCli => {
                 let mut args = vec!["--output-format".to_string(), "text".to_string()];
                 if let Some(m) = custom_model {
-                    args.push("--model".to_string());
-                    args.push(m.to_string());
+                    args.push(model_flag(m));
                 }
                 args.push("--print".to_string());
                 args.push(prompt.to_string());
@@ -201,16 +203,14 @@ impl ExternalCliProvider {
                     permission.to_string(),
                 ];
                 if let Some(m) = custom_model {
-                    args.push("--model".to_string());
-                    args.push(m.to_string());
+                    args.push(model_flag(m));
                 }
                 Ok((self.binary_or_cmd.clone(), args, true))
             }
             ProviderKind::OpenCodeCli => {
                 let mut args = vec!["run".to_string()];
                 if let Some(m) = custom_model {
-                    args.push("--model".to_string());
-                    args.push(m.to_string());
+                    args.push(model_flag(m));
                 }
                 args.push(prompt.to_string());
                 Ok((self.binary_or_cmd.clone(), args, false))
@@ -218,8 +218,7 @@ impl ExternalCliProvider {
             ProviderKind::GeminiCli => {
                 let mut args = Vec::new();
                 if let Some(m) = custom_model {
-                    args.push("-m".to_string());
-                    args.push(m.to_string());
+                    args.push(model_flag(m));
                 }
                 args.push("-p".to_string());
                 args.push(String::new());
@@ -242,6 +241,18 @@ impl ExternalCliProvider {
             ))),
         }
     }
+}
+
+/// A model name reaches the CLI as one `--model=<value>` argument. Values that
+/// start with `-` or contain whitespace are rejected: project config is not
+/// allowed to smuggle extra flags (e.g. Gemini's `--yolo`) through it.
+fn validate_cli_model(model: &str) -> Result<(), AiError> {
+    if model.starts_with('-') || model.chars().any(char::is_whitespace) {
+        return Err(AiError::Parse(format!(
+            "Invalid model name {model:?} for an external CLI: it must not start with '-' or contain whitespace"
+        )));
+    }
+    Ok(())
 }
 
 fn spawn_resolved(program: &str, args: &[String], cwd: &Path) -> Result<Command, AiError> {
@@ -469,7 +480,7 @@ mod tests {
         assert!(stdin);
         assert!(args.contains(&"exec".to_string()));
         assert!(args.contains(&"--skip-git-repo-check".to_string()));
-        assert!(args.contains(&"o3".to_string()));
+        assert!(args.contains(&"--model=o3".to_string()));
         assert!(args.contains(&"--json".to_string()));
         assert!(args.windows(2).any(|w| w == ["--sandbox", "workspace-write"]));
         let claude = ExternalCliProvider::new(
@@ -503,6 +514,33 @@ mod tests {
         assert_eq!(bin2, "agy");
         assert!(!stdin2);
         assert_eq!(args2, vec!["--output-format", "text", "--print", "hi"]);
+    }
+
+    #[test]
+    fn rejects_models_that_would_inject_cli_flags() {
+        for kind in [
+            ProviderKind::CodexCli,
+            ProviderKind::AgyCli,
+            ProviderKind::ClaudeCli,
+            ProviderKind::OpenCodeCli,
+            ProviderKind::GeminiCli,
+        ] {
+            for model in ["--yolo", "-y", "x --yolo", "x\t-y", "a\nb"] {
+                let p = ExternalCliProvider::new(kind, "cli".into(), model.into(), PathBuf::from("."));
+                assert!(
+                    p.build_command_and_args("hi").is_err(),
+                    "{kind:?} accepted model {model:?}"
+                );
+            }
+            let ok = ExternalCliProvider::new(kind, "cli".into(), "vendor/model-2.5".into(), PathBuf::from("."));
+            let (_, args, _) = ok.build_command_and_args("hi").unwrap();
+            assert!(args.contains(&"--model=vendor/model-2.5".to_string()), "{kind:?}: {args:?}");
+            assert!(!args.iter().any(|a| a == "-m" || a == "--model"), "{kind:?}: {args:?}");
+        }
+
+        let gemini = ExternalCliProvider::new(ProviderKind::GeminiCli, "gemini".into(), "--yolo".into(), PathBuf::from("."));
+        let err = gemini.build_command_and_args("hi").unwrap_err();
+        assert!(err.to_string().contains("must not start with '-'"), "{err}");
     }
 
     #[test]

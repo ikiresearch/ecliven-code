@@ -2,6 +2,7 @@
 //! Linux: Landlock (re-exec of `ecliven __sandbox`). macOS: Seatbelt (`sandbox-exec`).
 //! Other platforms run commands unsandboxed and say so in the output.
 
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -116,22 +117,18 @@ fn shell_invocation(cmd: &str) -> (String, Vec<String>) {
     }
 }
 
-/// Builds the process for a shell command. The note is shown when the policy
-/// asks for a sandbox that this platform cannot provide.
-pub fn build_command(
+/// Program and arguments that run `program args` under `policy`, plus a note
+/// when this platform cannot provide the requested isolation.
+fn sandboxed_argv(
     policy: &SandboxPolicy,
     workspace: &Path,
-    cmd: &str,
-) -> (Command, Option<String>) {
-    let (program, args) = shell_invocation(cmd);
-    let plain = || {
-        let mut c = Command::new(&program);
-        c.args(&args);
-        c
-    };
+    program: &str,
+    args: &[String],
+) -> (OsString, Vec<OsString>, Option<String>) {
+    let plain_args = || args.iter().map(OsString::from).collect::<Vec<_>>();
 
     if !policy.is_restricted() {
-        return (plain(), None);
+        return (program.into(), plain_args(), None);
     }
 
     if cfg!(target_os = "linux") {
@@ -140,34 +137,67 @@ pub fn build_command(
             .clone()
             .or_else(|| std::env::current_exe().ok());
         if let Some(exe) = exe {
-            let mut c = Command::new(exe);
-            c.arg(SANDBOX_SUBCOMMAND)
-                .arg(policy.mode.as_str())
-                .arg(if policy.network_access { "on" } else { "off" });
+            let mut argv: Vec<OsString> = vec![
+                SANDBOX_SUBCOMMAND.into(),
+                policy.mode.as_str().into(),
+                if policy.network_access { "on" } else { "off" }.into(),
+            ];
             for p in policy.writable_paths(workspace) {
-                c.arg("--writable").arg(p);
+                argv.push("--writable".into());
+                argv.push(p.into_os_string());
             }
-            c.arg("--").arg(&program).args(&args);
-            return (c, None);
+            argv.push("--".into());
+            argv.push(program.into());
+            argv.extend(plain_args());
+            return (exe.into_os_string(), argv, None);
         }
     }
 
     if cfg!(target_os = "macos") {
-        let mut c = Command::new("/usr/bin/sandbox-exec");
-        c.arg("-p")
-            .arg(seatbelt_profile(policy, workspace))
-            .arg(&program)
-            .args(&args);
-        return (c, None);
+        let mut argv: Vec<OsString> = vec![
+            "-p".into(),
+            seatbelt_profile(policy, workspace).into(),
+            program.into(),
+        ];
+        argv.extend(plain_args());
+        return ("/usr/bin/sandbox-exec".into(), argv, None);
     }
 
     (
-        plain(),
+        program.into(),
+        plain_args(),
         Some(format!(
             "[sandbox] {} is not available on this OS; command ran unsandboxed.",
             policy.mode.as_str()
         )),
     )
+}
+
+/// Builds the process for a shell command. The note is shown when the policy
+/// asks for a sandbox that this platform cannot provide.
+pub fn build_command(
+    policy: &SandboxPolicy,
+    workspace: &Path,
+    cmd: &str,
+) -> (Command, Option<String>) {
+    let (program, args) = shell_invocation(cmd);
+    let (program, argv, note) = sandboxed_argv(policy, workspace, &program, &args);
+    let mut c = Command::new(program);
+    c.args(argv);
+    (c, note)
+}
+
+/// Builds a blocking process for `program args` (no shell) under `policy`.
+pub fn build_std_command(
+    policy: &SandboxPolicy,
+    workspace: &Path,
+    program: &str,
+    args: &[String],
+) -> (std::process::Command, Option<String>) {
+    let (program, argv, note) = sandboxed_argv(policy, workspace, program, args);
+    let mut c = std::process::Command::new(program);
+    c.args(argv);
+    (c, note)
 }
 
 pub fn seatbelt_profile(policy: &SandboxPolicy, workspace: &Path) -> String {
@@ -187,6 +217,16 @@ pub fn seatbelt_profile(policy: &SandboxPolicy, workspace: &Path) -> String {
         profile.push_str(&format!(" (subpath {})", quote(&p)));
     }
     profile.push_str(")\n");
+    if policy.mode == SandboxMode::WorkspaceWrite {
+        // Git config and hooks run code outside the sandbox later (e.g. core.fsmonitor).
+        let root = workspace
+            .canonicalize()
+            .unwrap_or_else(|_| workspace.to_path_buf());
+        profile.push_str(&format!(
+            "(deny file-write* (subpath {}))\n",
+            quote(&root.join(".git"))
+        ));
+    }
     if !policy.network_access {
         profile
             .push_str("(deny network-outbound (remote ip))\n(deny network-inbound (local ip))\n");
@@ -327,5 +367,23 @@ mod tests {
         assert!(profile.contains("(deny file-write*)"));
         assert!(profile.contains(&tmp.path().canonicalize().unwrap().display().to_string()));
         assert!(profile.contains("deny network-outbound"));
+        let git_dir = tmp.path().canonicalize().unwrap().join(".git");
+        let deny_git = format!("(deny file-write* (subpath \"{}\"))", git_dir.display());
+        assert!(profile.contains(&deny_git), "{profile}");
+        let allow_at = profile.find("(allow file-write*").unwrap();
+        assert!(profile.find(&deny_git).unwrap() > allow_at, "the .git deny must come after the allow");
+    }
+
+    #[test]
+    fn std_command_without_restrictions_runs_the_program_directly() {
+        let (cmd, note) = build_std_command(
+            &SandboxPolicy::unrestricted(),
+            Path::new("."),
+            "git",
+            &["status".to_string()],
+        );
+        assert!(note.is_none());
+        assert_eq!(cmd.get_program(), "git");
+        assert_eq!(cmd.get_args().collect::<Vec<_>>(), vec!["status"]);
     }
 }
