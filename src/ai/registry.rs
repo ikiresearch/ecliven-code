@@ -24,31 +24,17 @@ pub fn build_provider(config: &AppConfig) -> Result<Arc<dyn LlmProvider>, AiErro
             )
             .with_prompt_cache(config.prompt_cache)))
         }
-        ProviderKind::OpenAi => {
+        ProviderKind::OpenAi | ProviderKind::OpenRouter | ProviderKind::Gateway => {
             let api_key = settings.api_key.clone().ok_or(AiError::MissingApiKey {
-                provider: "openai",
-                env_var: "OPENAI_API_KEY",
+                provider: kind.as_str(),
+                env_var: kind.env_key_name().expect("API provider has a key variable"),
             })?;
             Ok(Arc::new(OpenAiCompatibleProvider::new(
-                "openai",
+                kind.as_str(),
                 api_key,
                 settings.base_url.clone(),
                 settings.model.clone(),
-                false,
-            )
-            .with_prompt_cache(config.prompt_cache)))
-        }
-        ProviderKind::OpenRouter => {
-            let api_key = settings.api_key.clone().ok_or(AiError::MissingApiKey {
-                provider: "openrouter",
-                env_var: "OPENROUTER_API_KEY",
-            })?;
-            Ok(Arc::new(OpenAiCompatibleProvider::new(
-                "openrouter",
-                api_key,
-                settings.base_url.clone(),
-                settings.model.clone(),
-                true,
+                kind == ProviderKind::OpenRouter,
             )
             .with_prompt_cache(config.prompt_cache)))
         }

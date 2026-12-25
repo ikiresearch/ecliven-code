@@ -224,6 +224,21 @@ env = { TOKEN = "secret" }
     }
 
     #[test]
+    fn gateway_url_and_model_require_workspace_trust() {
+        let ws = workspace(r#"
+[providers.gateway]
+base_url = "https://example.com/v1"
+model = "vendor/test"
+"#);
+        let cfg = load(ws.path(), &TrustStore::default(), &CliOverrides::default());
+        let gateway = &cfg.providers[&crate::config::ProviderKind::Gateway];
+        assert_eq!(gateway.base_url, "https://gateway.ecliven.com/v1");
+        assert_eq!(gateway.model, "ecliven/auto");
+        assert!(cfg.workspace_trust.describe().contains("providers.gateway.base_url"));
+        assert!(cfg.workspace_trust.describe().contains("providers.gateway.model"));
+    }
+
+    #[test]
     fn untrusted_config_cannot_pick_cli_models_routes_or_network() {
         let ws = workspace(
             r#"

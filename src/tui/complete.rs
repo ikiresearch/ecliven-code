@@ -39,7 +39,7 @@ pub const SLASH_COMMANDS: &[(&str, &str)] = &[
 ];
 
 const CONNECTORS: &[&str] = &[
-    "anthropic", "openai", "openrouter", "ollama", "codex", "claude", "opencode", "gemini", "agy", "cli",
+    "anthropic", "openai", "openrouter", "gateway", "ollama", "codex", "claude", "opencode", "gemini", "agy", "cli",
 ];
 
 fn arguments(command: &str) -> &'static [&'static str] {
@@ -49,7 +49,8 @@ fn arguments(command: &str) -> &'static [&'static str] {
         "/swarm" => &["code", "security", "competitive", "collaborative", "red-eclipse", "off"],
         "/trust" => &["yes", "deny", "revoke", "status"],
         "/workflow" | "/saver" | "/router" | "/telemetry" => &["on", "off"],
-        "/provider" | "/connect" => CONNECTORS,
+        "/provider" => CONNECTORS,
+        "/connect" => &["codex", "claude", "opencode", "gemini", "agy", "custom"],
         _ => &[],
     }
 }

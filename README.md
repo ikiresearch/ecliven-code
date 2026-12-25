@@ -5,7 +5,7 @@ Agente de codigo con IA en terminal construido en Rust.
 ## Caracteristicas base
 
 - **Multi-proveedor unificado (`LlmProvider`)**:
-  - APIs: Anthropic (Claude), OpenAI y compatibles (OpenRouter, DeepSeek, Groq), Ollama local
+  - APIs: Ecliven Gateway, Anthropic (Claude), OpenAI y compatibles (OpenRouter, DeepSeek, Groq), Ollama local
   - **CLIs externos conectados (`/connect`)**: `codex`, `agy`, `claude`, `opencode`, `gemini` y cualquier CLI personalizado (`/connect custom <cmd>`) sin necesitar API keys adicionales
 - **Herramientas de codigo con sandbox al workspace**:
   - `read_file`, `write_file`, `edit_file` (con preview de diff unificado antes de escribir)
@@ -93,6 +93,19 @@ cargo run
 cargo run -- --provider ollama --model qwen2.5-coder:14b --prompt "Resume la estructura del proyecto"
 ```
 
+## Ecliven Gateway
+
+Guarda tu clave de Gateway en la variable de entorno `ECLIVEN_API_KEY`. Para usarlo por defecto, define también `ECLIVEN_PROVIDER=gateway`. El cliente usa `https://gateway.ecliven.com/v1` y envía el modelo `ecliven/auto` para que el servidor elija la ruta.
+
+```bash
+ecliven --provider gateway models
+ecliven --provider gateway
+```
+
+En una sesión abierta, usa `/provider gateway` y después `/model` para consultar el catálogo. Puedes elegir un identificador completo con `/model anthropic/claude-sonnet-4` si está disponible. Para volver al enrutamiento automático, usa `/model ecliven/auto`. Si el catálogo está vacío o falla la consulta, el selector muestra `ecliven/auto` como alternativa local. Su disponibilidad depende de la configuración del servidor.
+
+Para una instalación propia, configura `base_url` con el sufijo `/v1` en `[providers.gateway]` en tu `config.toml`. En el router y en Swarm utiliza referencias como `gateway/ecliven/auto`. Para búsqueda semántica usa `gateway/<id-del-modelo-de-embeddings>` con un modelo de embeddings habilitado en el servidor.
+
 ## Atajos de teclado
 
 | Atajo | Accion |
@@ -121,7 +134,7 @@ cargo run -- --provider ollama --model qwen2.5-coder:14b --prompt "Resume la est
 - `/setup` | `/folder` | `/telemetry <on|off>`
 - `/update [check]`
 - `/provider <nombre>`
-- `/model <conector/modelo>` (por ejemplo `/model codex/gpt-5` o `/model opencode/model1`) cambia de conector y modelo a la vez; `/model <modelo>` cambia solo el modelo del conector activo. En OpenRouter, `openai/gpt-4o` sigue siendo un modelo de OpenRouter.
+- `/model <conector/modelo>` (por ejemplo `/model codex/gpt-5` o `/model opencode/model1`) cambia de conector y modelo a la vez; `/model <modelo>` cambia solo el modelo del conector activo. En OpenRouter y Ecliven Gateway, `openai/gpt-4o` conserva el conector activo.
 - `/approval <ask|auto-edit|auto-all>`
 - `/sandbox [read-only|workspace-write|danger-full-access]`
 - `/compact`

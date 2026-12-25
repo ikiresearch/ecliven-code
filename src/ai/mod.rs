@@ -35,6 +35,9 @@ pub enum AiError {
         output: String,
     },
 
+    #[error("Provider stream failed: {0}")]
+    Stream(String),
+
     #[error("Failed to parse provider response: {0}")]
     Parse(String),
 }
