@@ -13,7 +13,7 @@ use crate::agent::{AgentEngine, AgentEvent, AgentOptions};
 use crate::ai::cli_backend::{detect_installed_clis, DetectedCli};
 use crate::ai::models::{curated_fallback_models, fetch_models_for_config, ModelOption};
 use crate::ai::registry::build_provider;
-use crate::ai::Role;
+use crate::ai::{ImageInput, Role};
 use crate::config::preferences::UserPreferences;
 use crate::config::{AppConfig, ApprovalMode, ProviderKind};
 use crate::mcp::McpConnections;
@@ -21,6 +21,7 @@ use crate::swarm::domain::{SecuritySubMode, SwarmDomain};
 use crate::swarm::{SwarmAgentStatus, SwarmEngine, SwarmEvent, SwarmOptions};
 use crate::tools::sandbox::SandboxMode;
 use crate::tools::{ToolContext, ToolOutput, ToolPreview, ToolRegistry};
+use crate::tui::clipboard::{self, Paste};
 use crate::tui::keybindings::ModalState;
 use crate::tui::mouse::{ClickTarget, HitMap};
 use crate::tui::onboarding::{OnboardingState, OnboardingStep};
@@ -103,6 +104,51 @@ pub struct SwarmWorkerView {
     pub status: SwarmAgentStatus,
 }
 
+pub struct AttachedImage {
+    path: Option<PathBuf>,
+    image: ImageInput,
+}
+
+impl AttachedImage {
+    fn from_path(path: PathBuf) -> Result<Self, String> {
+        let image = ImageInput::from_path(&path)?;
+        Ok(Self { path: Some(path), image })
+    }
+
+    fn label(&self) -> String {
+        self.path
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| self.image.name.clone())
+    }
+
+    // Only path-based clients need a file. Its guard lives until the turn finishes.
+    fn disk_path(&self, files: &mut Vec<tempfile::TempPath>) -> Result<String, String> {
+        use base64::Engine as _;
+        use std::io::Write;
+        if let Some(path) = &self.path {
+            return Ok(path.display().to_string());
+        }
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(&self.image.data)
+            .map_err(|e| e.to_string())?;
+        let mut file = tempfile::Builder::new()
+            .prefix("ecliven-")
+            .suffix(".png")
+            .tempfile()
+            .map_err(|e| e.to_string())?;
+        file.write_all(&bytes).map_err(|e| e.to_string())?;
+        let path = file.path().display().to_string();
+        files.push(file.into_temp_path());
+        Ok(path)
+    }
+}
+
+pub struct QueuedPrompt {
+    pub text: String,
+    images: Vec<AttachedImage>,
+}
+
 pub struct SectionState {
     pub session: Arc<Mutex<Session>>,
     pub entries: Vec<ChatEntry>,
@@ -115,7 +161,7 @@ pub struct SectionState {
     /// Prompt tokens reported by the latest response in this tab.
     pub context_tokens: u32,
     /// Follow-up prompts submitted while the agent is busy, executed in FIFO order.
-    pub queued_prompts: VecDeque<String>,
+    pub queued_prompts: VecDeque<QueuedPrompt>,
 }
 
 impl SectionState {
@@ -353,7 +399,7 @@ pub struct App {
     mcp: Option<McpConnections>,
     /// Context for the model (e.g. after /undo) prepended to the next prompt.
     pending_notes: Vec<String>,
-    pub pending_images: Vec<(String, crate::ai::ImageInput)>,
+    pub pending_images: Vec<AttachedImage>,
 }
 
 impl App {
@@ -1233,6 +1279,27 @@ impl App {
         }
     }
 
+    pub async fn paste_clipboard(&mut self, allow_text: bool) {
+        match clipboard::read(allow_text).await {
+            Ok(paste) => self.apply_paste(paste),
+            Err(error) => self.active_state_mut().entries.push(ChatEntry::Error(error)),
+        }
+    }
+
+    fn apply_paste(&mut self, paste: Paste) {
+        match paste {
+            Paste::Image(mut image) => {
+                image.name = format!("clipboard-{}.png", self.pending_images.len() + 1);
+                self.pending_images.push(AttachedImage { path: None, image });
+            }
+            Paste::Text(text) => {
+                let text = text.replace("\r\n", "\n").replace('\r', "\n");
+                self.input.insert_str(self.cursor_pos, &text);
+                self.cursor_pos += text.len();
+            }
+        }
+    }
+
     pub fn insert_char(&mut self, c: char) {
         self.input.insert(self.cursor_pos, c);
         self.cursor_pos += c.len_utf8();
@@ -1292,11 +1359,12 @@ impl App {
     }
 
     pub fn clear_input(&mut self) {
-        if self.input.is_empty() && !self.is_busy {
+        if self.input.is_empty() && self.pending_images.is_empty() && !self.is_busy {
             self.should_quit = true;
             return;
         }
         self.input.clear();
+        self.pending_images.clear();
         self.cursor_pos = 0;
         self.history_index = None;
     }
@@ -1493,7 +1561,7 @@ impl App {
             Some("clear") => self.clear_queue(),
             Some("pop") => {
                 if let Some(removed) = self.active_state_mut().queued_prompts.pop_back() {
-                    self.push_system(format!("Removed from queue: {removed}"));
+                    self.push_system(format!("Removed from queue: {}", removed.text));
                 } else {
                     self.push_system("Queue is empty.".to_string());
                 }
@@ -1504,7 +1572,7 @@ impl App {
                     .queued_prompts
                     .iter()
                     .enumerate()
-                    .map(|(i, p)| format!("  {}. {}", i + 1, p.lines().next().unwrap_or("")))
+                    .map(|(i, p)| format!("  {}. {}", i + 1, p.text.lines().next().unwrap_or("")))
                     .collect();
                 if items.is_empty() {
                     self.push_system("Queue is empty.".to_string());
@@ -1614,6 +1682,7 @@ impl App {
         if self.is_busy {
             return;
         }
+        self.pending_images.clear();
         let st = self.active_state_mut();
         st.session.lock().await.clear();
         st.entries.clear();
@@ -1635,30 +1704,26 @@ impl App {
         self.cursor_pos = 0;
         self.active_state_mut().auto_scroll = true;
 
-        if self.is_busy {
-            if prompt.starts_with("/queue") {
-                let arg1 = prompt.split_whitespace().nth(1);
-                self.handle_queue_command(arg1);
-                return;
-            }
-            if prompt.starts_with('/') {
+        if prompt.starts_with('/') {
+            let command = prompt.split_whitespace().next().unwrap_or_default();
+            if self.is_busy && !matches!(command, "/queue" | "/image" | "/images") {
                 self.push_system(
-                    "Agent is busy. Only `/queue [clear|pop]` runs immediately; normal messages are queued."
-                        .to_string(),
+                    "Agent is busy. Use /queue or /image, or type a follow-up to queue it.",
                 );
                 return;
             }
-            self.active_state_mut().queued_prompts.push_back(prompt);
-            return;
-        }
-
-        if prompt.starts_with('/') {
             self.handle_slash_command(&prompt, ui_tx).await;
             return;
         }
 
+        if self.is_busy {
+            let images = std::mem::take(&mut self.pending_images);
+            self.active_state_mut().queued_prompts.push_back(QueuedPrompt { text: prompt, images });
+            return;
+        }
+
         let section = self.active_section;
-        self.start_prompt_turn(section, prompt, ui_tx).await;
+        self.start_prompt_turn(section, prompt, None, ui_tx).await;
     }
 
     pub async fn dispatch_next_queued(&mut self, ui_tx: mpsc::UnboundedSender<UiEvent>) {
@@ -1674,7 +1739,7 @@ impl App {
         ];
         for section in sections {
             if let Some(next_prompt) = self.section_state_mut(section).queued_prompts.pop_front() {
-                self.start_prompt_turn(section, next_prompt, ui_tx).await;
+                self.start_prompt_turn(section, next_prompt.text, Some(next_prompt.images), ui_tx).await;
                 return;
             }
         }
@@ -1684,6 +1749,7 @@ impl App {
         &mut self,
         section: WorkspaceSection,
         prompt: String,
+        queued_images: Option<Vec<AttachedImage>>,
         ui_tx: mpsc::UnboundedSender<UiEvent>,
     ) {
         self.section_state_mut(section)
@@ -1739,27 +1805,35 @@ impl App {
             let notes = std::mem::take(&mut self.pending_notes).join("\n");
             format!("[Note: {notes}]\n\n{prompt}")
         };
-        let mut images = std::mem::take(&mut self.pending_images);
+        let mut images = queued_images.unwrap_or_else(|| std::mem::take(&mut self.pending_images));
         for token in prompt.split_whitespace().filter_map(|t| t.strip_prefix('@')) {
             if crate::ai::ImageInput::media_type_for(Path::new(token)).is_none() {
                 continue;
             }
             let path = self.config.workspace_dir.join(token);
-            match crate::ai::ImageInput::from_path(&path) {
-                Ok(img) => images.push((path.display().to_string(), img)),
+            match AttachedImage::from_path(path) {
+                Ok(img) => images.push(img),
                 Err(e) => self.section_state_mut(section).entries.push(ChatEntry::Error(e)),
             }
         }
-        let active_kind = self.config.active_provider;
-        let text_only = crate::config::ProviderKind::EXTERNAL_CLIS.contains(&active_kind)
-            || active_kind == crate::config::ProviderKind::CustomCli;
-        let (prompt, turn_images) = if images.is_empty() {
-            (prompt, Vec::new())
-        } else if text_only || self.active_swarm_domain().is_some() {
-            let paths: Vec<&str> = images.iter().map(|(p, _)| p.as_str()).collect();
+        let mut temp_files = Vec::new();
+        let text_only = ProviderKind::parse(provider.name()).is_ok_and(|kind| kind.is_cli_backend());
+        let (prompt, turn_images) = if !images.is_empty() && (text_only || is_swarm) {
+            let mut paths = Vec::new();
+            for image in &images {
+                match image.disk_path(&mut temp_files) {
+                    Ok(path) => paths.push(path),
+                    Err(error) => {
+                        self.section_state_mut(section).entries.push(ChatEntry::Error(
+                            format!("Cannot prepare image for this turn: {error}"),
+                        ));
+                        return;
+                    }
+                }
+            }
             (format!("{prompt}\n\nAttached images (open them from disk): {}", paths.join(", ")), Vec::new())
         } else {
-            (prompt, images.into_iter().map(|(_, img)| img).collect::<Vec<_>>())
+            (prompt, images.into_iter().map(|attachment| attachment.image).collect())
         };
         let target_scope = self.section_state(section).target_scope.clone();
         self.is_busy = true;
@@ -1812,6 +1886,7 @@ impl App {
                 });
                 let mut guard = session.lock().await;
                 engine.run_turn(&mut guard, prompt, tx).await;
+                drop(temp_files);
                 let _ = fwd.await;
             });
         } else {
@@ -1846,6 +1921,7 @@ impl App {
                 let mut guard = session.lock().await;
                 guard.attach_images(turn_images);
                 engine.run_turn(&mut guard, prompt, tx).await;
+                drop(temp_files);
                 let _ = fwd.await;
             });
         }
@@ -2219,6 +2295,10 @@ impl App {
         match cmd {
             "/image" | "/images" => {
                 let msg = match arg1 {
+                    Some("paste") if arg2.is_none() => {
+                        self.paste_clipboard(false).await;
+                        return;
+                    }
                     Some("clear") => {
                         self.pending_images.clear();
                         "Attached images cleared.".to_string()
@@ -2226,17 +2306,17 @@ impl App {
                     Some(_) => {
                         let raw = raw.split_once(' ').map(|(_, r)| r.trim()).unwrap_or_default();
                         let path = self.config.workspace_dir.join(raw);
-                        match crate::ai::ImageInput::from_path(&path) {
+                        match AttachedImage::from_path(path) {
                             Ok(img) => {
-                                self.pending_images.push((path.display().to_string(), img));
+                                self.pending_images.push(img);
                                 format!("Image attached to your next message ({} total). /image clear removes them.", self.pending_images.len())
                             }
                             Err(e) => e,
                         }
                     }
-                    None if self.pending_images.is_empty() => "Usage: /image <path> (png, jpg, gif, webp; max 5 MB), or write @path/to/image.png in your message.".to_string(),
+                    None if self.pending_images.is_empty() => "Usage: /image paste or /image <path> (png, jpg, gif, webp; max 5 MB), or write @path/to/image.png in your message.".to_string(),
                     None => {
-                        let names: Vec<&str> = self.pending_images.iter().map(|(p, _)| p.as_str()).collect();
+                        let names: Vec<_> = self.pending_images.iter().map(AttachedImage::label).collect();
                         format!("Attached to the next message: {}", names.join(", "))
                     }
                 };
@@ -2772,6 +2852,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn pasted_images_stay_with_their_queued_prompt() {
+        let mut app = test_app();
+        let (tx, _rx) = mpsc::unbounded_channel();
+        let image = ImageInput {
+            name: "clipboard.png".into(),
+            media_type: "image/png".into(),
+            data: "AQID".into(),
+        };
+        app.is_busy = true;
+        app.apply_paste(Paste::Text("first".into()));
+        app.submit_input(tx.clone()).await;
+        app.apply_paste(Paste::Text("¿Qué ves?".into()));
+        app.apply_paste(Paste::Image(image.clone()));
+        assert_eq!(app.input, "¿Qué ves?");
+        app.submit_input(tx.clone()).await;
+        assert!(app.pending_images.is_empty());
+        let queue = &app.active_state().queued_prompts;
+        assert!(queue[0].images.is_empty());
+        assert_eq!(queue[1].images[0].image.data, image.data);
+
+        let mut files = Vec::new();
+        let path = queue[1].images[0].disk_path(&mut files).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), [1, 2, 3]);
+        drop(files);
+        assert!(!Path::new(&path).exists());
+
+        app.apply_paste(Paste::Image(image));
+        app.input = "/image clear".into();
+        app.submit_input(tx).await;
+        assert!(app.pending_images.is_empty());
+        assert_eq!(app.active_state().queued_prompts[1].images.len(), 1);
+    }
+
+    #[tokio::test]
     async fn queues_follow_up_messages_while_busy_and_clears_via_command() {
         let mut app = test_app();
         let (tx, _rx) = mpsc::unbounded_channel();
@@ -2786,7 +2900,7 @@ mod tests {
         app.submit_input(tx.clone()).await;
 
         assert_eq!(
-            app.active_state().queued_prompts.iter().cloned().collect::<Vec<_>>(),
+            app.active_state().queued_prompts.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(),
             vec!["first follow-up", "second follow-up"]
         );
 

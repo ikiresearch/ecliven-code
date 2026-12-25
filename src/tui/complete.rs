@@ -11,7 +11,7 @@ pub const SLASH_COMMANDS: &[(&str, &str)] = &[
     ("/goal", "set the active goal"),
     ("/help", "show help"),
     ("/history", "prompt history"),
-    ("/image", "attach an image to the next message"),
+    ("/image", "paste | <path> | clear"),
     ("/index", "project index status / rebuild"),
     ("/mcp", "MCP servers"),
     ("/memory", "project and user memories"),
@@ -44,6 +44,7 @@ const CONNECTORS: &[&str] = &[
 
 fn arguments(command: &str) -> &'static [&'static str] {
     match command {
+        "/image" => &["paste", "clear"],
         "/approval" => &["ask", "auto-edit", "auto-all"],
         "/sandbox" => &["read-only", "workspace-write", "danger-full-access"],
         "/swarm" => &["code", "security", "competitive", "collaborative", "red-eclipse", "off"],
