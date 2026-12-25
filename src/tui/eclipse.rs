@@ -3,7 +3,6 @@ use ratatui::text::{Line, Span};
 
 pub const ECLIPSE_WIDTH: usize = 63;
 pub const ECLIPSE_HEIGHT: usize = 25;
-const RADIUS: f64 = 8.6;
 const DURATION_SECS: f64 = 14.0;
 
 #[derive(Debug, Clone, Copy)]
@@ -53,29 +52,24 @@ pub struct EclipseFrame {
     pub progress_bar: String,
 }
 
-pub fn render_frame(
-    elapsed_secs: f64,
-    max_height: usize,
-    palette: EclipsePalette,
-) -> EclipseFrame {
+pub fn render_frame(elapsed_secs: f64, max_height: usize, palette: EclipsePalette) -> EclipseFrame {
     let t = (elapsed_secs % DURATION_SECS) / DURATION_SECS;
-    let mx = if t < 0.10 {
-        -21.0
-    } else if t < 0.43 {
-        -21.0 + 21.0 * (t - 0.10) / 0.33
-    } else if t < 0.57 {
-        0.0
-    } else if t < 0.90 {
-        21.0 * (t - 0.57) / 0.33
+    // Moon position in solar radii. Pause at full sun and totality.
+    let moon_offset = if t < 0.5 {
+        -2.35 * ((0.43 - t) / 0.33).clamp(0.0, 1.0)
     } else {
-        21.0
+        2.35 * ((t - 0.57) / 0.33).clamp(0.0, 1.0)
     };
 
-    let mut all_lines: Vec<Line<'static>> = Vec::with_capacity(ECLIPSE_HEIGHT);
+    let height = max_height.min(ECLIPSE_HEIGHT);
+    let mut lines = Vec::with_capacity(height);
     let half_w = (ECLIPSE_WIDTH - 1) as f64 / 2.0;
-    let half_h = (ECLIPSE_HEIGHT - 1) as f64 / 2.0;
+    let half_h = (height as f64 - 1.0) / 2.0;
+    // Leave room for the corona and compensate for the 1:2 terminal cell aspect ratio.
+    let radius = (half_h - (half_h * 0.28).round()).max(1.0);
+    let moon_x = moon_offset * radius;
 
-    for j in 0..ECLIPSE_HEIGHT {
+    for j in 0..height {
         let mut spans: Vec<Span<'static>> = Vec::new();
         let mut current_style = Style::default();
         let mut current_run = String::with_capacity(ECLIPSE_WIDTH);
@@ -83,52 +77,7 @@ pub fn render_frame(
         for i in 0..ECLIPSE_WIDTH {
             let x = (i as f64 - half_w) * 0.5;
             let y = j as f64 - half_h;
-            let r = x.hypot(y);
-            let a = y.atan2(x);
-            let moon = (x - mx).hypot(y);
-            let ray = (a * 6.0 + 0.25).cos().abs().powi(12);
-            let ray2 = (a * 11.0 - 0.5).cos().abs().powi(19);
-
-            let (ch, color) = if moon < 8.75 {
-                (' ', palette.stars)
-            } else if r < RADIUS {
-                let v = 0.5 + 0.4 * (x * 1.7 + y * 0.8).sin() * (y * 2.1 - x * 0.4).cos();
-                if r > RADIUS - 0.5 {
-                    ('#', palette.sun_rim)
-                } else if v > 0.72 {
-                    ('@', palette.sun_core)
-                } else if v > 0.40 {
-                    ('%', palette.sun_core)
-                } else {
-                    ('#', palette.corona_inner)
-                }
-            } else if r < 9.35 {
-                if r < 9.0 {
-                    ('*', palette.sun_rim)
-                } else {
-                    ('+', palette.corona_inner)
-                }
-            } else if r < 9.7 + 2.6 * ray + 1.1 * ray2 {
-                if ray > 0.65 {
-                    let c = if a.sin().abs() > 0.85 {
-                        '|'
-                    } else if a.cos().abs() > 0.9 {
-                        '-'
-                    } else if a.sin() * a.cos() > 0.0 {
-                        '\\'
-                    } else {
-                        '/'
-                    };
-                    (c, palette.corona_rays)
-                } else {
-                    let c = if r < 10.1 { '.' } else { '\'' };
-                    (c, palette.corona_rays)
-                }
-            } else if (i * 127 + j * 43 + i * j * 13) % 211 == 0 && r > 11.0 {
-                ('.', palette.stars)
-            } else {
-                (' ', palette.stars)
-            };
+            let (ch, color) = eclipse_cell(x, y, radius, moon_x, palette);
 
             let style = if ch == ' ' {
                 Style::default()
@@ -139,7 +88,10 @@ pub fn render_frame(
             };
 
             if style != current_style && !current_run.is_empty() {
-                spans.push(Span::styled(std::mem::take(&mut current_run), current_style));
+                spans.push(Span::styled(
+                    std::mem::take(&mut current_run),
+                    current_style,
+                ));
             }
             current_style = style;
             current_run.push(ch);
@@ -148,24 +100,14 @@ pub fn render_frame(
         if !current_run.is_empty() {
             spans.push(Span::styled(current_run, current_style));
         }
-        all_lines.push(Line::from(spans));
+        lines.push(Line::from(spans));
     }
 
-    let lines = if max_height >= ECLIPSE_HEIGHT {
-        all_lines
-    } else if max_height == 0 {
-        Vec::new()
-    } else {
-        let trim = ECLIPSE_HEIGHT - max_height;
-        let top = trim / 2;
-        all_lines.into_iter().skip(top).take(max_height).collect()
-    };
-
-    let phase = if mx.abs() < 0.25 {
+    let phase = if moon_offset.abs() < 0.03 {
         "TOTALITY"
-    } else if mx.abs() > 17.5 {
+    } else if moon_offset.abs() >= 2.0 {
         "FULL SUN"
-    } else if mx < 0.0 {
+    } else if moon_offset < 0.0 {
         "INGRESS"
     } else {
         "EGRESS"
@@ -184,6 +126,76 @@ pub fn render_frame(
         phase,
         progress_bar,
     }
+}
+
+fn eclipse_cell(
+    x: f64,
+    y: f64,
+    radius: f64,
+    moon_x: f64,
+    palette: EclipsePalette,
+) -> (char, Color) {
+    let edge = x.hypot(y) - radius;
+    let shadow = (x - moon_x).hypot(y) < radius - 0.35;
+    if shadow && edge < 0.4 {
+        return (' ', palette.stars);
+    }
+
+    if edge < -0.35 {
+        // Contours of varying density give the exposed crescent a luminous core.
+        let depth = -edge / radius;
+        let grain = (1.6 * x + y).sin() * (2.3 * y - x).cos();
+        return match depth + 0.18 * grain {
+            v if v > 0.55 => ('@', palette.sun_rim),
+            v if v > 0.26 => ('#', palette.sun_core),
+            v if v > 0.12 => ('%', palette.sun_core),
+            _ => ('+', palette.corona_inner),
+        };
+    }
+    if edge < 0.4 {
+        return ('*', palette.sun_rim);
+    }
+
+    let dx = x.abs();
+    let dy = y.abs();
+    if dy < 0.5 && edge < 6.5 {
+        let beam = if edge < 1.5 {
+            '='
+        } else if edge < 5.0 {
+            '-'
+        } else {
+            '.'
+        };
+        return (beam, palette.corona_inner);
+    }
+    if dx < 0.25 && dy <= radius * 1.4 {
+        return ('|', palette.corona_inner);
+    }
+
+    // Taper the streamers between the four main diffraction spikes.
+    let angle = dy.atan2(dx);
+    let ray = (angle * 6.0).cos().abs().powi(24);
+    if edge < 0.9 + radius * (0.05 + 0.28 * ray) {
+        let glyph = if edge < 0.85 {
+            '+'
+        } else if ray < 0.65 || dx < 1.0 {
+            '.'
+        } else if x * y > 0.0 {
+            '\\'
+        } else {
+            '/'
+        };
+        return (glyph, palette.corona_rays);
+    }
+
+    let col = (x * 2.0) as i32;
+    let row = (y * 2.0) as i32;
+    let star = match col * 31 + row * 47 + col * row * 7 {
+        n if n.rem_euclid(137) == 0 => '+',
+        n if n.rem_euclid(73) == 0 => '.',
+        _ => ' ',
+    };
+    (star, palette.stars)
 }
 
 #[cfg(test)]
@@ -207,8 +219,19 @@ mod tests {
     }
 
     #[test]
-    fn crops_gracefully_for_short_terminals() {
-        let cropped = render_frame(7.0, 13, EclipsePalette::code_swarm());
-        assert_eq!(cropped.lines.len(), 13);
+    fn fits_the_entire_ring_in_short_terminals() {
+        for height in 7..=ECLIPSE_HEIGHT {
+            let frame = render_frame(7.0, height, EclipsePalette::code_swarm());
+            assert_eq!(frame.lines.len(), height);
+            assert!(frame.lines.iter().all(|line| line.width() == ECLIPSE_WIDTH));
+            let center = ECLIPSE_WIDTH / 2;
+            let column: String = frame
+                .lines
+                .iter()
+                .map(|line| line.to_string().chars().nth(center).unwrap())
+                .collect();
+            assert_eq!(column.matches('*').count(), 2, "{column}");
+            assert_eq!(column.as_bytes()[height / 2], b' ');
+        }
     }
 }

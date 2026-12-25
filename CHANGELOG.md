@@ -6,6 +6,10 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). E
 
 ## [0.5.2] - 2026-12-24 (Beta)
 
+### Cambiado
+
+- El eclipse ASCII de bienvenida ajusta el anillo al tamaño de la terminal y muestra una corona con rayos, destellos y un disco solar sombreado.
+
 ### Seguridad
 
 - El `git status` automático de cada turno se ejecuta ahora con `core.fsmonitor` y la caché de archivos sin seguimiento desactivados, dentro del sandbox en solo lectura y sin red. En macOS, el perfil de Seatbelt de `workspace-write` niega la escritura en `.git`.
