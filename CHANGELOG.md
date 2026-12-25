@@ -4,6 +4,14 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). E
 
 ## [Sin publicar]
 
+## [0.6.0] - 2026-12-25 (Beta)
+
+### Añadido
+
+- Plan y Spec permiten revisar una propuesta antes de implementarla. Review examina el diff local y Background investiga en paralelo al chat.
+- Auto permite ediciones pequeñas con límites. Goal comprueba un objetivo con un comando elegido por el usuario y admite hasta tres intentos.
+- Remote permite consultar la sesión, enviar instrucciones y decidir sobre solicitudes de aprobación desde el móvil mediante un túnel SSH y una clave de sesión.
+
 ## [0.5.3] - 2026-12-25 (Beta)
 
 ### Añadido

@@ -153,6 +153,27 @@ Para una instalación propia, configura `base_url` con el sufijo `/v1` en `[prov
 - `/help`
 - `/quit`
 
+## Modos de trabajo en Chat
+
+Usa un proveedor por API como `/provider gateway` u Ollama para que Ecliven controle las herramientas. Los modos de inspección, Auto, Goal y los turnos con Remote activo excluyen los CLI externos. Plan, Spec, Review y Background investigan en sesiones independientes de solo lectura, sin shell ni MCP.
+
+| Modo | Ejemplo | Comportamiento |
+| --- | --- | --- |
+| Plan | `/plan Mejora el inicio de sesión` | Escribe comentarios para ajustar la propuesta. Usa `/plan approve` para implementarla con los permisos vigentes o `/plan cancel` para descartarla. |
+| Spec | `/spec Recuperar contraseña` | Guarda requisitos, diseño, tareas y criterios de aceptación en Markdown. La última especificación sustituye a la anterior en los datos locales del proyecto. Consúltala con `/spec show` e impleméntala con `/spec run`. |
+| Auto | `/auto on` | Permite reemplazos puntuales en archivos de código y documentación habituales, con un límite de 60 líneas y 4096 bytes por fragmento. Pide permiso para comandos, archivos nuevos y otros cambios. `/auto off` restaura la política configurada. |
+| Goal | `/goal run Corrige el inicio de sesión -- cargo test login` | Pide aprobación para ejecutar el comando indicado tras cada intento. Solo marca el objetivo como verificado si el comando pasa. Se detiene tras tres intentos o al rechazar la verificación. |
+| Review | `/review Busca regresiones de permisos` | Revisa los cambios locales frente a HEAD, incluidos los preparados. Añade archivos nuevos al índice para incluirlos. Envía al modelo hasta 48 KB del diff y avisa si lo recorta. |
+| Background | `/background Localiza las pruebas de sesión` | Investiga una tarea mientras sigues en el chat. Usa `/background status` o `/background cancel`. Requiere mantener abierto el editor. |
+| Remote | `/remote on` | Muestra la dirección local y una clave privada para consultar el chat, enviar texto y aprobar o rechazar acciones desde un navegador. |
+
+### Conexión desde el móvil
+
+1. Ejecuta `/remote on` en Chat. El servidor solo escucha en `127.0.0.1`. Guarda la clave en privado porque da acceso a la conversación y a las aprobaciones.
+2. En el cliente SSH del móvil, reenvía el puerto local 8787 al puerto indicado por el editor. El comando equivalente es `ssh -N -L 8787:127.0.0.1:PUERTO usuario@equipo`. Sustituye `PUERTO` y el destino SSH.
+3. Abre `http://127.0.0.1:8787` en el móvil e introduce la clave. Revisa cada solicitud antes de aprobarla. Los comandos con barra, las imágenes y las respuestas a preguntas interactivas se gestionan en la terminal.
+4. Usa `/remote off` para revocar la clave y cierra el túnel. El editor debe permanecer abierto durante la conexión.
+
 ## Interaccion: preguntas, cola de mensajes y mouse
 
 - **Preguntas del agente (`ask_user`):** cuando el agente tiene dudas o necesita una decision, abre un modal con opciones (seleccion unica o multiple) y un campo para escribir una respuesta personalizada. Puedes elegir haciendo clic, pulsando `1-9`, usando flechas o escribiendo directamente. En modo CLI sin interfaz, pregunta por consola.

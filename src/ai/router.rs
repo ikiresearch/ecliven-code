@@ -368,7 +368,7 @@ pub fn select_provider(
         || router.max_session_usd.is_some()
         || router.max_daily_usd.is_some();
     if wrap {
-        return adaptive_chain(config, route(config, prompt));
+        return adaptive_chain(config, route(config, prompt), false);
     }
     if let Some(decision) = route(config, prompt) {
         match build_provider_for(config, &decision.model) {
@@ -392,9 +392,18 @@ pub fn select_provider(
 /// Providers for Swarm workers (round-robin over `[swarm].workers`) and the lead.
 /// Routed model first, then stronger tiers (escalation), configured fallbacks
 /// and the active model, wrapped in an [`AdaptiveProvider`](crate::ai::adaptive::AdaptiveProvider).
+/// Modes that enforce tool permissions cannot delegate to external CLI processes.
+pub fn managed_provider(
+    config: &AppConfig,
+    prompt: &str,
+) -> Result<(Arc<dyn LlmProvider>, Option<String>), AiError> {
+    adaptive_chain(config, route(config, prompt), true)
+}
+
 fn adaptive_chain(
     config: &AppConfig,
     decision: Option<RouteDecision>,
+    managed: bool,
 ) -> Result<(Arc<dyn LlmProvider>, Option<String>), AiError> {
     use crate::ai::adaptive::{AdaptiveProvider, Candidate, StatsStore};
     let router = &config.router;
@@ -413,6 +422,9 @@ fn adaptive_chain(
     refs.push(active);
     let mut chain: Vec<Candidate> = Vec::new();
     for r in refs {
+        if managed && r.provider.is_cli_backend() {
+            continue;
+        }
         let label = r.label();
         if chain.iter().any(|c| c.label == label) {
             continue;
@@ -426,6 +438,9 @@ fn adaptive_chain(
         }
     }
     if chain.is_empty() {
+        if managed && config.active_provider.is_cli_backend() {
+            return Err(AiError::ModeUnavailable);
+        }
         return Ok((build_provider(config)?, note));
     }
     if chain.len() > 1 {

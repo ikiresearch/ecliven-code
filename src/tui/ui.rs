@@ -287,7 +287,12 @@ fn render_top_bar(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
         "◐"
     };
 
-    let brand_text = format!(" {icon} ECLIVEN ");
+    let mode = app.mode_label();
+    let brand_text = if mode.is_empty() {
+        format!(" {icon} ECLIVEN ")
+    } else {
+        format!(" {icon} {mode} ")
+    };
     let sep_text = "│ ";
     let mut x = area
         .x
