@@ -112,7 +112,9 @@ Para una instalación propia, configura `base_url` con el sufijo `/v1` en `[prov
 |---|---|
 | `Enter` | Enviar prompt |
 | `Ctrl+J` / `Shift+Enter` | Insertar salto de linea |
-| `Ctrl+U` | Limpiar caja de entrada |
+| `Ctrl+V` | Pegar una imagen o texto desde el portapapeles |
+| `Alt+V` | Adjuntar una imagen del portapapeles |
+| `Ctrl+U` | Limpiar el texto y las imágenes pendientes |
 | `Ctrl+L` | Limpiar historial de conversacion |
 | `PgUp` / `PgDn` / Rueda | Hacer scroll en la conversacion |
 | `Up` / `Down` | Navegar historial de prompts |
@@ -160,6 +162,7 @@ Para una instalación propia, configura `base_url` con el sufijo `/v1` en `[prov
 ## Autocompletado, imagenes y skills
 
 - **Autocompletado:** al escribir `/` aparece la lista de comandos; `Tab` completa el comando y sus argumentos (`/swarm red` → `/swarm red-eclipse`, `/model cod` → `/model codex/`).
+- **Pegar capturas.** Copia una imagen y pulsa `Ctrl+V` en el editor. Si la terminal intercepta el atajo, pulsa `Alt+V` o escribe `/image paste` y presiona Enter. El contador indica cuántas imágenes se adjuntarán. Escribe tu pregunta y pulsa Enter para enviarlas. Cada captura se convierte a PNG (máximo 5 MB). El portapapeles debe estar disponible en la máquina que ejecuta Ecliven. Para sesiones SSH puedes usar `/image` con un archivo de la máquina remota. Los CLI externos y Swarm reciben una ruta temporal que se elimina al terminar el turno.
 - **Imagenes:** `/image ruta/captura.png` o `@ruta/captura.png` dentro del mensaje adjunta la imagen (png, jpg, gif, webp; maximo 5 MB). Se envia como imagen a los proveedores por API; a los CLI externos y al Swarm se les pasa la ruta. `/image clear` las quita.
 - **Skills:** instrucciones reutilizables en `<nombre>/SKILL.md` dentro de `.ecliven/skills/`, `.agents/skills/` o `~/.config/ecliven-code/skills/`. El frontmatter `name` y `description` es opcional. Al modelo solo le llega el nombre y la descripcion de cada skill; el contenido se carga con la herramienta `load_skill` cuando la tarea lo necesita. `/skills` las lista.
 ## Sandbox de comandos

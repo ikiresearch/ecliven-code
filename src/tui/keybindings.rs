@@ -24,6 +24,8 @@ pub enum Action {
     InsertNewline,
     InsertChar(char),
     Complete,
+    Paste,
+    PasteImage,
     Backspace,
     Delete,
     MoveLeft,
@@ -194,6 +196,8 @@ pub fn map_key(key: KeyEvent, modal: ModalState) -> Action {
             _ => Action::None,
         },
         ModalState::None => match (key.code, key.modifiers) {
+            (KeyCode::Char('v'), KeyModifiers::CONTROL) => Action::Paste,
+            (KeyCode::Char('v'), KeyModifiers::ALT) => Action::PasteImage,
             (KeyCode::Char('q'), KeyModifiers::CONTROL) => Action::Quit,
             (KeyCode::Char('c'), KeyModifiers::CONTROL) => Action::ClearInput,
             (KeyCode::Char('l'), KeyModifiers::CONTROL) => Action::ClearSession,

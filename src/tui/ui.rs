@@ -230,7 +230,7 @@ fn render_queue_bar(frame: &mut Frame<'_>, app: &mut App, area: Rect) {
     let count = queue.len();
     let next = queue
         .front()
-        .map(|s| s.lines().next().unwrap_or("").trim())
+        .map(|s| s.text.lines().next().unwrap_or("").trim())
         .unwrap_or("");
     let preview: String = next.chars().take(60).collect();
     let suffix = if next.chars().count() > 60 { "…" } else { "" };
@@ -757,7 +757,11 @@ fn render_input_box(frame: &mut Frame<'_>, app: &App, area: Rect, is_landing: bo
         .border_style(border)
         .padding(Padding::horizontal(1));
 
-    if !is_landing {
+    if !app.pending_images.is_empty() {
+        let count = app.pending_images.len();
+        let noun = if count == 1 { "image" } else { "images" };
+        block = block.title(format!(" {count} {noun} attached · /image clear "));
+    } else if !is_landing {
         let queued = app.active_state().queued_prompts.len();
         let title = if app.is_busy {
             if queued > 0 {
@@ -767,9 +771,6 @@ fn render_input_box(frame: &mut Frame<'_>, app: &App, area: Rect, is_landing: bo
             }
         } else {
             match app.active_swarm_domain() {
-                None if !app.pending_images.is_empty() => {
-                    format!(" ❯ Prompt ({} image(s) attached) ", app.pending_images.len())
-                }
                 None => " ❯ Prompt ".to_string(),
                 Some(SwarmDomain::Code) => " ❯ Code Swarm (3 Coders -> CHIEF) ".to_string(),
                 Some(SwarmDomain::Security(SecuritySubMode::Defense)) => {
@@ -1628,6 +1629,8 @@ Keyboard Shortcuts:
   F4            Toggle Security sub-mode (Defensa <-> Threat Model)
   F5            Install available update immediately
   Enter         Send prompt
+  Ctrl+V        Paste clipboard image or text
+  Alt+V         Attach clipboard image (/image paste)
   Ctrl+J        Insert newline
   Ctrl+U        Clear input box
   Ctrl+L        Clear current section (returns to Eclipse home)
