@@ -4,6 +4,8 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). E
 
 ## [Sin publicar]
 
+## [0.5.3] - 2026-12-25 (Beta)
+
 ### Añadido
 
 - Pega capturas en el editor con `Ctrl+V`, `Alt+V` o `/image paste`. Cada mensaje en cola conserva sus propias imágenes.
