@@ -73,6 +73,7 @@ pub struct AgentEngine {
     system_prompt: String,
     compaction: Option<CompactionPolicy>,
     saver: bool,
+    guarded_auto: bool,
     knowledge: Option<crate::knowledge::BriefOptions>,
 }
 
@@ -110,6 +111,7 @@ impl AgentEngine {
             system_prompt,
             compaction: None,
             saver: false,
+            guarded_auto: false,
             knowledge: None,
         }
     }
@@ -185,6 +187,11 @@ impl AgentEngine {
 
     pub fn set_provider(&mut self, provider: Arc<dyn LlmProvider>) {
         self.provider = provider;
+    }
+
+    pub fn with_guarded_auto(mut self, enabled: bool) -> Self {
+        self.guarded_auto = enabled;
+        self
     }
 
     pub fn set_approval_mode(&mut self, mode: ApprovalMode) {
@@ -328,7 +335,7 @@ impl AgentEngine {
             }
 
             for call in response.tool_calls {
-                if call.name == crate::tools::ask::ASK_USER_TOOL_NAME {
+                if call.name == crate::tools::ask::ASK_USER_TOOL_NAME && self.tools.get(&call.name).is_some() {
                     match crate::tools::ask::parse_question(&call.arguments) {
                         Ok(parsed) => {
                             let (resp_tx, resp_rx) = oneshot::channel();
@@ -387,11 +394,16 @@ impl AgentEngine {
                     }
                 };
 
+                let approval = if self.guarded_auto {
+                    crate::tools::policy::auto_approval(&call, &self.tool_ctx)
+                } else {
+                    self.options.approval_mode
+                };
                 let decision = crate::tools::policy::evaluate(
                     &call.name,
                     tool.risk_level(),
                     &self.tool_ctx,
-                    self.options.approval_mode,
+                    approval,
                 );
                 if let crate::tools::policy::Decision::Deny(reason) = &decision {
                     let msg = format!("Blocked by security policy: {reason}");

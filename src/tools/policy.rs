@@ -50,6 +50,36 @@ pub fn evaluate(tool_name: &str, risk: ToolRisk, ctx: &ToolContext, approval: Ap
     }
 }
 
+/// Auto allows small exact replacements in ordinary source files. New files,
+/// bulk replacements, config, shell and external tools keep the normal prompt.
+pub fn auto_approval(call: &crate::ai::ToolCall, ctx: &ToolContext) -> ApprovalMode {
+    let args = &call.arguments;
+    if call.name != "edit_file" || args["replace_all"].as_bool() == Some(true) {
+        return ApprovalMode::Ask;
+    }
+    let Some(path) = args["path"].as_str().and_then(|p| ctx.resolve_write_path(p).ok()) else {
+        return ApprovalMode::Ask;
+    };
+    let Ok(rel) = path.strip_prefix(&ctx.workspace_root) else {
+        return ApprovalMode::Ask;
+    };
+    let ordinary = matches!(rel.extension().and_then(|ext| ext.to_str()),
+        Some("rs" | "js" | "jsx" | "ts" | "tsx" | "py" | "go" | "css" | "html" | "md" | "java"));
+    let sensitive = rel.iter().any(|part| {
+        let name = part.to_string_lossy().to_lowercase();
+        name.starts_with('.') || matches!(name.as_str(), "build.rs" | "setup.py" | "scripts" | "hooks")
+            || name.contains("config.") || name.contains("secret") || name.contains("credential")
+    });
+    let small = ["old_string", "new_string"].iter().all(|key| {
+        args[*key].as_str().is_some_and(|s| !s.trim().is_empty() && s.len() <= 4096 && s.lines().count() <= 60)
+    });
+    if ordinary && !sensitive && small {
+        ApprovalMode::AutoEdit
+    } else {
+        ApprovalMode::Ask
+    }
+}
+
 /// Defense in depth for write tools that may be called outside the agent loop.
 pub fn check_file_write(ctx: &ToolContext) -> Result<(), ToolError> {
     match evaluate("file_write", ToolRisk::FileWrite, ctx, ApprovalMode::AutoAll) {
@@ -73,6 +103,25 @@ mod tests {
 
     fn ctx(mode: SandboxMode) -> ToolContext {
         ToolContext::new(std::env::temp_dir(), 5).with_sandbox(SandboxPolicy::new(mode, true, Vec::new()))
+    }
+
+    #[test]
+    fn auto_only_grants_limited_source_edits() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut ctx = ToolContext::new(tmp.path().into(), 5);
+        let mut call = crate::ai::ToolCall {
+            id: "edit".into(),
+            name: "edit_file".into(),
+            arguments: serde_json::json!({"path":"lib.rs","old_string":"old","new_string":"new"}),
+        };
+        assert_eq!(auto_approval(&call, &ctx), ApprovalMode::AutoEdit);
+        for path in ["build.rs", ".github/task.js", "credentials.py", "../escape.rs", ".env"] {
+            call.arguments["path"] = path.into();
+            assert_eq!(auto_approval(&call, &ctx), ApprovalMode::Ask);
+        }
+        call.arguments["path"] = "lib.rs".into();
+        ctx.sandbox.mode = SandboxMode::ReadOnly;
+        assert_eq!(auto_approval(&call, &ctx), ApprovalMode::Ask);
     }
 
     #[test]

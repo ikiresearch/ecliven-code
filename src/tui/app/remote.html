@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ecliven Code · Remote</title>
+<style>
+*{box-sizing:border-box}body{background:#10121a;color:#efeff5;font:16px/1.5 system-ui;margin:auto;max-width:740px;padding:18px}
+header,form,section{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+header{justify-content:space-between;margin-bottom:16px}strong,b{color:#ffd49a}
+pre{font:14px/1.55 monospace;white-space:pre-wrap;overflow-wrap:anywhere;margin:4px 0 20px}
+article{border-top:1px solid #353744;padding-top:12px}button,input,textarea{font:inherit;padding:12px;border-radius:10px;border:1px solid #424351}
+button{background:#ffd49a;color:#191720;font-weight:600;cursor:pointer}button:disabled{opacity:.5}
+input,textarea{flex:1;min-width:0;background:#1b1e29;color:white}textarea{width:100%;flex-basis:100%}
+aside{border:1px solid #ffd49a;padding:12px;border-radius:12px;margin-bottom:14px}
+#deny{background:#292435;color:#ffc0c2}#error{color:#ffb3bb}[hidden]{display:none}
+</style>
+<header><strong>◐ Ecliven Code</strong><span id="state">Remote</span></header>
+<form id="pair"><input aria-label="Clave de sesión" id="key" type="password" autocomplete="off" placeholder="Clave de /remote" required><button>Conectar</button></form>
+<p id="error" role="alert"></p>
+<main id="chat"></main>
+<aside id="decision" hidden><b>Permiso solicitado</b><pre id="details"></pre><section><button id="deny">Rechazar</button><button id="allow">Aprobar</button></section></aside>
+<form id="prompt" hidden><textarea id="text" aria-label="Mensaje" placeholder="Escribe una instrucción" rows="3" maxlength="3500" required></textarea><button id="send">Enviar</button></form>
+<script>
+const el = id => document.getElementById(id);
+let token = "", pending = false, previous = "", approvalId = "";
+function show(data) {
+  el("pair").hidden = true;
+  el("prompt").hidden = false;
+  el("send").disabled = data.busy;
+  el("state").textContent = data.question ? "Pregunta en la terminal" :
+    (data.mode || "Chat") + (data.busy ? " · En curso" : " · Listo");
+  const entries = data.entries;
+  if (data.stream) entries.push({role:"Ecliven", text:data.stream});
+  const content = JSON.stringify(entries);
+  if (content !== previous) {
+    previous = content;
+    el("chat").replaceChildren(...entries.map(item => {
+      const card = document.createElement("article");
+      const role = document.createElement("b");
+      const body = document.createElement("pre");
+      role.textContent = item.role;
+      body.textContent = item.text;
+      card.append(role,body);
+      return card;
+    }));
+  }
+  const approval = data.approval;
+  el("decision").hidden = !approval;
+  if (approval && approval.id !== approvalId) {
+    approvalId = approval.id;
+    el("details").textContent = [approval.tool, approval.summary, approval.diff].filter(Boolean).join("\n");
+    el("decision").scrollIntoView();
+  }
+}
+async function request(action, fields = {}) {
+  if (pending || !token) return;
+  pending = true;
+  for (const button of document.querySelectorAll("button")) button.disabled = true;
+  try {
+    const response = await fetch("/control", {method:"POST",redirect:"error",
+      headers:{"Authorization":"Bearer "+token,"Content-Type":"application/json"},
+      body:JSON.stringify({action,...fields})});
+    if (!response.ok) {
+      if ([401,410].includes(response.status)) {
+        token = "";
+        el("pair").hidden = false;
+        el("prompt").hidden = el("decision").hidden = true;
+        el("chat").replaceChildren();
+        previous = "";
+        throw Error("Clave inválida o sesión cerrada.");
+      }
+      throw Error(response.status === 409 ? "Comprueba el estado de la sesión en Chat." : "Envía texto sin comandos ni rutas de imágenes.");
+    }
+    show(await response.json());
+    if (action === "prompt") el("text").value = "";
+    if (action !== "status") el("error").textContent = "";
+  } catch (e) {
+    el("error").textContent = e.message;
+  } finally {
+    pending = false;
+    for (const button of document.querySelectorAll("button:not(#send)")) button.disabled = false;
+  }
+}
+el("pair").onsubmit = e => {
+  e.preventDefault();
+  token = el("key").value.trim();
+  el("key").value = "";
+  request("status");
+};
+el("prompt").onsubmit = e => {e.preventDefault();request("prompt",{text:el("text").value});};
+el("allow").onclick = () => request("decide",{id:approvalId,approve:true});
+el("deny").onclick = () => request("decide",{id:approvalId,approve:false});
+setInterval(() => {if (!document.hidden) request("status");},2000);
+</script>
+</html>

@@ -16,6 +16,8 @@ use tokio::sync::mpsc;
 
 #[derive(Debug, Error)]
 pub enum AiError {
+    #[error("This mode requires an API provider or Ollama. Switch with /provider first.")]
+    ModeUnavailable,
     #[error("Missing API key for provider '{provider}'. Set {env_var} in your environment or .env file.")]
     MissingApiKey {
         provider: &'static str,

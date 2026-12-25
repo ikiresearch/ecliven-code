@@ -1,6 +1,12 @@
 //! Slash-command autocompletion for the prompt box.
 
 pub const SLASH_COMMANDS: &[(&str, &str)] = &[
+    ("/auto", "on | off · guarded source edits"),
+    ("/background", "research task | status | cancel"),
+    ("/plan", "task | approve | cancel"),
+    ("/remote", "on | off · private web control"),
+    ("/review", "review Git changes, optional focus"),
+    ("/spec", "feature | show | run"),
     ("/approval", "ask | auto-edit | auto-all"),
     ("/chat", "back to the chat tab"),
     ("/checkpoints", "list checkpoints"),
@@ -8,7 +14,7 @@ pub const SLASH_COMMANDS: &[(&str, &str)] = &[
     ("/compact", "summarize the conversation"),
     ("/connect", "connect a CLI connector"),
     ("/folder", "change workspace folder"),
-    ("/goal", "set the active goal"),
+    ("/goal", "run <objective> -- <check> | done | clear"),
     ("/help", "show help"),
     ("/history", "prompt history"),
     ("/image", "paste | <path> | clear"),
@@ -44,12 +50,16 @@ const CONNECTORS: &[&str] = &[
 
 fn arguments(command: &str) -> &'static [&'static str] {
     match command {
+        "/plan" => &["approve", "cancel"],
+        "/background" => &["status", "cancel"],
+        "/goal" => &["run", "done", "clear"],
+        "/spec" => &["show", "run"],
         "/image" => &["paste", "clear"],
         "/approval" => &["ask", "auto-edit", "auto-all"],
         "/sandbox" => &["read-only", "workspace-write", "danger-full-access"],
         "/swarm" => &["code", "security", "competitive", "collaborative", "red-eclipse", "off"],
         "/trust" => &["yes", "deny", "revoke", "status"],
-        "/workflow" | "/saver" | "/router" | "/telemetry" => &["on", "off"],
+        "/auto" | "/remote" | "/workflow" | "/saver" | "/router" | "/telemetry" => &["on", "off"],
         "/provider" => CONNECTORS,
         "/connect" => &["codex", "claude", "opencode", "gemini", "agy", "custom"],
         _ => &[],

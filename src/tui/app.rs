@@ -1,3 +1,7 @@
+mod modes;
+mod remote;
+use modes::{Modes, Work};
+
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -228,6 +232,14 @@ fn build_roster(domain: SwarmDomain) -> Vec<SwarmWorkerView> {
 }
 
 pub enum UiEvent {
+    PlanReady(String),
+    Background {
+        id: u64,
+        section: WorkspaceSection,
+        result: String,
+        usage: crate::ai::TokenUsage,
+    },
+    Remote(remote::Request),
     Agent {
         section: WorkspaceSection,
         event: AgentEvent,
@@ -273,6 +285,7 @@ impl ModelPickerState {
 }
 
 pub struct PendingApproval {
+    pub id: uuid::Uuid,
     pub tool_name: String,
     pub preview: ToolPreview,
     pub respond_to: oneshot::Sender<bool>,
@@ -361,6 +374,8 @@ impl PendingQuestion {
 }
 
 pub struct App {
+    modes: Modes,
+    remote: Option<remote::Server>,
     pub config: AppConfig,
     pub prefs: UserPreferences,
     prefs_path: Option<PathBuf>,
@@ -466,6 +481,8 @@ impl App {
         };
 
         Self {
+            modes: Modes::default(),
+            remote: None,
             config,
             prefs,
             prefs_path,
@@ -625,6 +642,7 @@ impl App {
                 _ => {}
             }
         }
+        self.reset_modes();
         let count = messages.len();
         let mut session = Session::from_loaded(loaded);
         session.attach_recorder(store.reopen(&found));
@@ -1022,6 +1040,7 @@ impl App {
                     .unwrap_or_else(|| Err(String::new()));
                 match result {
                     Ok(chosen_dir) => {
+                        self.reset_modes();
                         self.config.workspace_dir = chosen_dir.clone();
                         self.prefs.record_workspace(chosen_dir.clone());
                         self.onboarding = None;
@@ -1683,6 +1702,7 @@ impl App {
             return;
         }
         self.pending_images.clear();
+        self.reset_modes();
         let st = self.active_state_mut();
         st.session.lock().await.clear();
         st.entries.clear();
@@ -1706,7 +1726,7 @@ impl App {
 
         if prompt.starts_with('/') {
             let command = prompt.split_whitespace().next().unwrap_or_default();
-            if self.is_busy && !matches!(command, "/queue" | "/image" | "/images") {
+            if self.is_busy && !matches!(command, "/queue" | "/image" | "/images" | "/background" | "/remote") {
                 self.push_system(
                     "Agent is busy. Use /queue or /image, or type a follow-up to queue it.",
                 );
@@ -1723,7 +1743,7 @@ impl App {
         }
 
         let section = self.active_section;
-        self.start_prompt_turn(section, prompt, None, ui_tx).await;
+        self.start_prompt_turn(section, prompt, None, ui_tx, Work::Chat).await;
     }
 
     pub async fn dispatch_next_queued(&mut self, ui_tx: mpsc::UnboundedSender<UiEvent>) {
@@ -1739,7 +1759,7 @@ impl App {
         ];
         for section in sections {
             if let Some(next_prompt) = self.section_state_mut(section).queued_prompts.pop_front() {
-                self.start_prompt_turn(section, next_prompt.text, Some(next_prompt.images), ui_tx).await;
+                self.start_prompt_turn(section, next_prompt.text, Some(next_prompt.images), ui_tx, Work::Chat).await;
                 return;
             }
         }
@@ -1751,7 +1771,18 @@ impl App {
         prompt: String,
         queued_images: Option<Vec<AttachedImage>>,
         ui_tx: mpsc::UnboundedSender<UiEvent>,
+        work: Work,
     ) {
+        let work = if section == WorkspaceSection::Chat && self.modes.planning && matches!(work, Work::Chat) {
+            Work::Plan
+        } else {
+            work
+        };
+        if work.directive().is_some() {
+            let summary = prompt.split_once("\n\n").map_or(prompt.as_str(), |(first, _)| first);
+            self.section_state_mut(section).entries.push(ChatEntry::User(format!("{} · {summary}", work.label())));
+            return self.start_research(work, prompt, ui_tx, queued_images);
+        }
         self.section_state_mut(section)
             .entries
             .push(ChatEntry::User(prompt.clone()));
@@ -1765,6 +1796,8 @@ impl App {
         let is_swarm = swarm_domain.is_some();
         let selected = if is_swarm {
             build_provider(&self.config).map(|p| (p, None))
+        } else if self.modes.auto || matches!(work, Work::Goal(_)) || self.remote.is_some() {
+            crate::ai::router::managed_provider(&self.config, &prompt)
         } else {
             crate::ai::router::select_provider(&self.config, &prompt)
         };
@@ -1778,6 +1811,9 @@ impl App {
                 p
             }
             Err(err) => {
+                if section == WorkspaceSection::Chat && self.modes.plan.is_some() {
+                    self.modes.planning = true;
+                }
                 self.section_state_mut(section)
                     .entries
                     .push(ChatEntry::Error(err.to_string()));
@@ -1785,6 +1821,9 @@ impl App {
             }
         };
 
+        if section == WorkspaceSection::Chat && !self.modes.planning {
+            self.modes.plan = None;
+        }
         let tool_ctx = self.config.tool_context();
         let session = Arc::clone(&self.section_state(section).session);
         if let Some(store) = &self.session_store {
@@ -1890,36 +1929,57 @@ impl App {
                 let _ = fwd.await;
             });
         } else {
+            let goal = matches!(work, Work::Goal(_));
+            let tools = if goal || self.modes.auto {
+                let mut registry = ToolRegistry::default_registry();
+                if goal {
+                    self.modes.running = Some("Goal");
+                    registry.remove("update_plan");
+                }
+                Arc::new(registry)
+            } else {
+                Arc::clone(&self.tools)
+            };
             let engine = AgentEngine::new(
                 provider,
-                Arc::clone(&self.tools),
-                tool_ctx,
+                tools,
+                tool_ctx.clone(),
                 AgentOptions {
                     max_tokens: self.config.max_tokens,
                     temperature: self.config.temperature,
                     max_tool_iterations: self.config.max_tool_iterations,
-                    approval_mode: self.config.approval_mode,
+                    approval_mode: if self.remote.is_some() { ApprovalMode::Ask } else { self.config.approval_mode },
                 },
             )
             .with_compaction(
                 self.config.context_window_tokens(),
                 self.config.effective_compact_percent(),
             )
-            .with_saver_mode(self.config.saver_mode);
+            .with_saver_mode(self.config.saver_mode)
+            .with_guarded_auto(self.modes.auto);
             let engine = match self.config.brief_options() {
-                Some(opts) => engine.with_knowledge(opts, self.config.knowledge.workflow),
+                Some(opts) => engine.with_knowledge(opts, !goal && self.config.knowledge.workflow),
                 None => engine,
             };
 
             tokio::spawn(async move {
+                let mut guard = session.lock().await;
+                guard.attach_images(turn_images);
+                if let Work::Goal(check) = work {
+                    let result = modes::run_goal(&engine, &mut guard, tool_ctx, prompt, check, &ui_tx).await;
+                    drop(guard);
+                    if let Err(err) = result {
+                        let _ = ui_tx.send(UiEvent::Agent { section, event: AgentEvent::Error(err) });
+                    }
+                    let _ = ui_tx.send(UiEvent::Agent { section, event: AgentEvent::TurnComplete });
+                    return;
+                }
                 let (tx, mut rx) = mpsc::unbounded_channel::<AgentEvent>();
                 let fwd = tokio::spawn(async move {
                     while let Some(event) = rx.recv().await {
                         let _ = ui_tx.send(UiEvent::Agent { section, event });
                     }
                 });
-                let mut guard = session.lock().await;
-                guard.attach_images(turn_images);
                 engine.run_turn(&mut guard, prompt, tx).await;
                 drop(temp_files);
                 let _ = fwd.await;
@@ -1929,6 +1989,21 @@ impl App {
 
     pub fn handle_ui_event(&mut self, event: UiEvent) {
         match event {
+            UiEvent::Remote(request) => self.handle_remote(request),
+            UiEvent::PlanReady(plan) => {
+                self.modes.plan = Some(plan);
+                self.push_system("Read-only plan · type feedback, /plan approve to implement or /plan cancel.");
+            }
+            UiEvent::Background { id, section, result, usage } => {
+                if self.modes.job_id != id { return; }
+                self.modes.background = None;
+                let message = format!("Background #{id} · {result}");
+                self.modes.result = Some(message.clone());
+                self.record_usage(&usage);
+                self.total_input_tokens = self.total_input_tokens.saturating_add(usage.input_tokens);
+                self.total_output_tokens = self.total_output_tokens.saturating_add(usage.output_tokens);
+                self.section_state_mut(section).entries.push(ChatEntry::System(message));
+            }
             UiEvent::Agent { section, event } => self.handle_agent_event(section, event),
             UiEvent::McpConnected(conns) => {
                 self.tools = Arc::new(ToolRegistry::with_extra_tools(&conns.tools));
@@ -2056,6 +2131,7 @@ impl App {
                 ..
             } => {
                 self.pending_approval = Some(PendingApproval {
+                    id: uuid::Uuid::new_v4(),
                     tool_name,
                     preview,
                     respond_to,
@@ -2114,6 +2190,7 @@ impl App {
                 st.auto_scroll = true;
             }
             AgentEvent::TurnComplete => {
+                self.modes.running = None;
                 self.is_busy = false;
                 let st = self.section_state_mut(section);
                 st.streaming_buffer.clear();
@@ -2229,6 +2306,7 @@ impl App {
                 ..
             } => {
                 self.pending_approval = Some(PendingApproval {
+                    id: uuid::Uuid::new_v4(),
                     tool_name,
                     preview,
                     respond_to,
@@ -2292,7 +2370,12 @@ impl App {
         let arg2 = parts.next();
         let arg3 = parts.next();
 
+        let rest = raw.strip_prefix(cmd).unwrap_or_default().trim();
         match cmd {
+            "/plan" | "/spec" | "/review" | "/auto" => self.mode_command(cmd, rest, ui_tx).await,
+            "/goal" if rest == "run" || rest.starts_with("run ") => self.mode_command(cmd, rest, ui_tx).await,
+            "/background" => self.background(rest, ui_tx),
+            "/remote" => self.remote_command(rest, ui_tx).await,
             "/image" | "/images" => {
                 let msg = match arg1 {
                     Some("paste") if arg2.is_none() => {
@@ -2368,6 +2451,13 @@ impl App {
                      /swarm-models                                   Show models used by Swarm agents\n\
                      /memory [search <q>|add <text>|forget <id>|confirm <id>|stale]  Project and user memory\n\
                      /index [rebuild]                                Refresh or rebuild the code index\n\
+                     /plan <task> | /plan approve | /plan cancel    Read-only planning and approval\n\
+                     /spec <feature> | /spec show | /spec run        Save and implement a project spec\n\
+                     /review [focus]                                Inspect tracked changes against HEAD\n\
+                     /auto on|off                                   Approve small source edits automatically\n\
+                     /goal run <objective> -- <command>              Verify and retry up to three times\n\
+                     /background <task>|status|cancel                Run independent read-only research\n\
+                     /remote [on|off]                               Local web control via private tunnel\n\
                      /tasks | /goal <text> | /goal done              Task history and active goal\n\
                      /workflow [on|off]                              Guided inspect-plan-verify-remember loop\n\
                      /trust [yes|deny|revoke|status]                 Enable executable settings of this workspace\n\
