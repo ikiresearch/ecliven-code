@@ -2488,7 +2488,7 @@ impl App {
                 },
                 None => {
                     let msg = format!(
-                        "Current provider: {}. Usage: /provider <anthropic|openai|openrouter|ollama>",
+                        "Current provider: {}. Usage: /provider <anthropic|openai|openrouter|gateway|ollama>",
                         self.config.active_provider
                     );
                     self.active_state_mut().entries.push(ChatEntry::System(msg));

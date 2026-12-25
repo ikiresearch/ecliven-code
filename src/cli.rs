@@ -104,6 +104,7 @@ pub enum CliProvider {
     Anthropic,
     Openai,
     Openrouter,
+    Gateway,
     Ollama,
     Codex,
     Agy,
@@ -119,6 +120,7 @@ impl From<CliProvider> for ProviderKind {
             CliProvider::Anthropic => ProviderKind::Anthropic,
             CliProvider::Openai => ProviderKind::OpenAi,
             CliProvider::Openrouter => ProviderKind::OpenRouter,
+            CliProvider::Gateway => ProviderKind::Gateway,
             CliProvider::Ollama => ProviderKind::Ollama,
             CliProvider::Codex => ProviderKind::CodexCli,
             CliProvider::Agy => ProviderKind::AgyCli,
@@ -165,7 +167,7 @@ pub struct Cli {
     #[arg(short = 'd', long = "dir")]
     pub dir: Option<PathBuf>,
 
-    /// AI provider or connected CLI (anthropic, openai, openrouter, ollama, codex, agy, claude, opencode, gemini, cli)
+    /// AI provider or connected CLI (anthropic, openai, openrouter, gateway, ollama, codex, agy, claude, opencode, gemini, cli)
     #[arg(short = 'p', long = "provider", value_enum)]
     pub provider: Option<CliProvider>,
 

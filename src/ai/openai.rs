@@ -106,7 +106,7 @@ impl OpenAiCompatibleProvider {
         if stream {
             payload["stream_options"] = json!({ "include_usage": true });
         }
-        if self.cache != PromptCache::Off && !self.is_openrouter {
+        if self.cache != PromptCache::Off && self.provider_name == "openai" {
             // Routes requests with the same prefix to the same cache.
             payload["prompt_cache_key"] = json!(prompt_cache_key(&request.system_prompt, &self.model));
         }
@@ -251,20 +251,22 @@ impl LlmProvider for OpenAiCompatibleProvider {
         let mut usage: Option<TokenUsage> = None;
         let mut stop_reason: Option<String> = None;
 
-        let mut buffer = String::new();
+        let mut buffer = Vec::new();
         let mut byte_stream = resp.bytes_stream();
 
         while let Some(chunk_res) = byte_stream.next().await {
             let chunk = chunk_res?;
-            buffer.push_str(&String::from_utf8_lossy(&chunk));
-
-            while let Some(newline_pos) = buffer.find('\n') {
-                let line = buffer[..newline_pos].trim_end_matches('\r').to_string();
-                buffer.drain(..=newline_pos);
-
-                let Some(data) = line.strip_prefix("data: ") else {
+            // A network chunk may end halfway through a UTF-8 character.
+            for part in chunk.split_inclusive(|byte| *byte == b'\n') {
+                buffer.extend_from_slice(part);
+                if !part.ends_with(b"\n") {
+                    continue;
+                }
+                let line = std::mem::take(&mut buffer);
+                let Some(data) = line.strip_prefix(b"data:") else {
                     continue;
                 };
+                let data = String::from_utf8_lossy(data);
                 let trimmed = data.trim();
                 if trimmed.is_empty() || trimmed == "[DONE]" {
                     continue;
@@ -273,6 +275,10 @@ impl LlmProvider for OpenAiCompatibleProvider {
                 let Ok(event) = serde_json::from_str::<Value>(trimmed) else {
                     continue;
                 };
+
+                if let Some(message) = event.pointer("/error/message").and_then(Value::as_str) {
+                    return Err(AiError::Stream(message.to_owned()));
+                }
 
                 if let Some(u) = event.get("usage").and_then(usage_from) {
                     usage = Some(u);

@@ -31,7 +31,7 @@ impl fmt::Debug for EmbeddingClient {
 }
 
 impl EmbeddingClient {
-    /// Builds a client from a `provider/model` ref (ollama, openai or openrouter).
+    /// Builds a client from a `provider/model` ref (ollama, openai, gateway or openrouter).
     pub fn from_config(config: &AppConfig, raw: &str) -> Result<Self, String> {
         let r = crate::ai::router::ModelRef::parse(raw)?;
         let settings = config
@@ -40,7 +40,7 @@ impl EmbeddingClient {
             .ok_or_else(|| format!("provider {} is not configured", r.provider.as_str()))?;
         let ollama = match r.provider {
             ProviderKind::Ollama => true,
-            ProviderKind::OpenAi | ProviderKind::OpenRouter => false,
+            ProviderKind::OpenAi | ProviderKind::OpenRouter | ProviderKind::Gateway => false,
             other => return Err(format!("{} does not provide an embeddings API", other.as_str())),
         };
         if !ollama && settings.api_key.is_none() {

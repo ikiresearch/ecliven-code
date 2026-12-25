@@ -61,7 +61,10 @@ fn render_landing(frame: &mut Frame<'_>, app: &App, area: Rect, update_height: u
     let center_area = outer[1];
     let reserved_for_chrome: u16 = 12;
     let available_art = center_area.height.saturating_sub(reserved_for_chrome) as usize;
-    let art_height = available_art.clamp(7, ECLIPSE_HEIGHT);
+    let max_height = (center_area.width as usize / 2).clamp(7, ECLIPSE_HEIGHT);
+    // Keep the horizontal flare on a single center row.
+    let art_height = available_art.clamp(7, max_height);
+    let art_height = art_height - (art_height + 1) % 2;
 
     let palette = match app.active_section {
         WorkspaceSection::Chat => EclipsePalette::solar(),

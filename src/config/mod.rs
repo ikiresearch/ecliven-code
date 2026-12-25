@@ -16,7 +16,7 @@ use crate::tools::sandbox::{SandboxMode, SandboxPolicy};
 #[derive(Debug, Error)]
 pub enum ConfigError {
     #[error(
-        "Unknown provider '{0}'. Supported: anthropic, openai, openrouter, ollama, codex, agy, claude, opencode, gemini, cli"
+        "Unknown provider '{0}'. Supported: anthropic, openai, openrouter, gateway, ollama, codex, agy, claude, opencode, gemini, cli"
     )]
     UnknownProvider(String),
 
@@ -39,6 +39,7 @@ pub enum ProviderKind {
     Anthropic,
     OpenAi,
     OpenRouter,
+    Gateway,
     Ollama,
     CodexCli,
     AgyCli,
@@ -49,10 +50,11 @@ pub enum ProviderKind {
 }
 
 impl ProviderKind {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Anthropic,
         Self::OpenAi,
         Self::OpenRouter,
+        Self::Gateway,
         Self::Ollama,
         Self::CodexCli,
         Self::AgyCli,
@@ -75,6 +77,7 @@ impl ProviderKind {
             Self::Anthropic => "anthropic",
             Self::OpenAi => "openai",
             Self::OpenRouter => "openrouter",
+            Self::Gateway => "gateway",
             Self::Ollama => "ollama",
             Self::CodexCli => "codex",
             Self::AgyCli => "agy",
@@ -94,6 +97,7 @@ impl ProviderKind {
             "anthropic" => Ok(Self::Anthropic),
             "openai" => Ok(Self::OpenAi),
             "openrouter" => Ok(Self::OpenRouter),
+            "gateway" => Ok(Self::Gateway),
             "ollama" | "local" => Ok(Self::Ollama),
             "codex" | "codex-cli" => Ok(Self::CodexCli),
             "agy" | "agy-cli" | "antigravity" => Ok(Self::AgyCli),
@@ -110,6 +114,7 @@ impl ProviderKind {
             Self::Anthropic => DEFAULT_ANTHROPIC_MODEL,
             Self::OpenAi => DEFAULT_OPENAI_MODEL,
             Self::OpenRouter => DEFAULT_OPENROUTER_MODEL,
+            Self::Gateway => DEFAULT_GATEWAY_MODEL,
             Self::Ollama => DEFAULT_OLLAMA_MODEL,
             Self::CodexCli
             | Self::AgyCli
@@ -125,6 +130,7 @@ impl ProviderKind {
             Self::Anthropic => DEFAULT_ANTHROPIC_BASE_URL,
             Self::OpenAi => DEFAULT_OPENAI_BASE_URL,
             Self::OpenRouter => DEFAULT_OPENROUTER_BASE_URL,
+            Self::Gateway => DEFAULT_GATEWAY_BASE_URL,
             Self::Ollama => DEFAULT_OLLAMA_BASE_URL,
             Self::CodexCli => "codex",
             Self::AgyCli => "agy",
@@ -148,7 +154,7 @@ impl ProviderKind {
     }
 
     pub fn requires_api_key(&self) -> bool {
-        matches!(self, Self::Anthropic | Self::OpenAi | Self::OpenRouter)
+        self.env_key_name().is_some()
     }
 
     pub fn env_key_name(&self) -> Option<&'static str> {
@@ -156,6 +162,7 @@ impl ProviderKind {
             Self::Anthropic => Some("ANTHROPIC_API_KEY"),
             Self::OpenAi => Some("OPENAI_API_KEY"),
             Self::OpenRouter => Some("OPENROUTER_API_KEY"),
+            Self::Gateway => Some("ECLIVEN_API_KEY"),
             _ => None,
         }
     }
@@ -163,7 +170,7 @@ impl ProviderKind {
     pub fn context_window_tokens(&self) -> u32 {
         match self {
             Self::Anthropic | Self::ClaudeCli | Self::AgyCli => 200_000,
-            Self::OpenAi | Self::OpenRouter | Self::CodexCli | Self::OpenCodeCli => 128_000,
+            Self::OpenAi | Self::OpenRouter | Self::Gateway | Self::CodexCli | Self::OpenCodeCli => 128_000,
             Self::GeminiCli => 1_000_000,
             Self::Ollama => 32_768,
             Self::CustomCli => 128_000,
@@ -250,7 +257,7 @@ pub struct KnowledgeConfig {
     pub brief_tokens: Option<usize>,
     /// Follow the inspect → plan → change → verify → review → report → remember loop.
     pub workflow: bool,
-    /// `provider/model` used for semantic search (ollama, openai or openrouter).
+    /// `provider/model` used for semantic search (ollama, openai, gateway or openrouter).
     pub embeddings: Option<String>,
 }
 
@@ -396,6 +403,7 @@ impl FileConfig {
                 ("anthropic", &p.anthropic),
                 ("openai", &p.openai),
                 ("openrouter", &p.openrouter),
+                ("gateway", &p.gateway),
                 ("ollama", &p.ollama),
                 ("codex", &p.codex),
                 ("agy", &p.agy),
@@ -446,6 +454,7 @@ impl FileConfig {
                 &mut p.anthropic,
                 &mut p.openai,
                 &mut p.openrouter,
+                &mut p.gateway,
                 &mut p.ollama,
                 &mut p.codex,
                 &mut p.agy,
@@ -470,6 +479,7 @@ struct FileProvidersConfig {
     anthropic: Option<FileProviderEntry>,
     openai: Option<FileProviderEntry>,
     openrouter: Option<FileProviderEntry>,
+    gateway: Option<FileProviderEntry>,
     ollama: Option<FileProviderEntry>,
     codex: Option<FileProviderEntry>,
     agy: Option<FileProviderEntry>,
@@ -706,14 +716,14 @@ impl AppConfig {
 
     /// Accepts `connector/model` (e.g. `codex/gpt-5`, `opencode/model1`) and
     /// switches connector and model at once; anything else is a model of the
-    /// active connector. On OpenRouter, ids like `openai/gpt-4o` stay OpenRouter
+    /// active connector. On routers, ids like `openai/gpt-4o` stay routed
     /// models unless prefixed with another router or a CLI connector.
     pub fn set_model_ref(&mut self, raw: &str) -> (ProviderKind, String) {
         let raw = raw.trim();
         if let Some((prefix, model)) = raw.split_once('/') {
             if let Ok(kind) = ProviderKind::parse(prefix) {
-                let on_router = self.active_provider == ProviderKind::OpenRouter;
-                if !on_router || kind == ProviderKind::OpenRouter || kind.is_external_cli() {
+                let is_router = |p| matches!(p, ProviderKind::OpenRouter | ProviderKind::Gateway);
+                if !is_router(self.active_provider) || is_router(kind) || kind.is_external_cli() {
                     self.active_provider = kind;
                     if !model.trim().is_empty() {
                         self.set_model(model.trim());
@@ -835,6 +845,7 @@ impl AppConfig {
             self.merge_provider_entry(ProviderKind::Anthropic, providers.anthropic);
             self.merge_provider_entry(ProviderKind::OpenAi, providers.openai);
             self.merge_provider_entry(ProviderKind::OpenRouter, providers.openrouter);
+            self.merge_provider_entry(ProviderKind::Gateway, providers.gateway);
             self.merge_provider_entry(ProviderKind::Ollama, providers.ollama);
             self.merge_provider_entry(ProviderKind::CodexCli, providers.codex);
             self.merge_provider_entry(ProviderKind::AgyCli, providers.agy);
@@ -912,6 +923,10 @@ impl AppConfig {
                 .get_mut(&ProviderKind::OpenRouter)
                 .unwrap()
                 .api_key = Some(key);
+        }
+
+        if let Some(key) = non_empty("ECLIVEN_API_KEY") {
+            self.providers.get_mut(&ProviderKind::Gateway).unwrap().api_key = Some(key);
         }
 
         if let Some(url) = non_empty("OLLAMA_BASE_URL") {
@@ -1121,6 +1136,27 @@ trusted = true
         let debug_out = format!("{settings:?}");
         assert!(!debug_out.contains("super-secret-token"));
         assert!(debug_out.contains("REDACTED"));
+    }
+
+    #[test]
+    fn gateway_uses_its_own_key_and_keeps_namespaced_models() {
+        let env = HashMap::from([
+            ("ECLIVEN_PROVIDER".into(), "gateway".into()),
+            ("ECLIVEN_API_KEY".into(), "gateway-key".into()),
+            ("OPENAI_API_KEY".into(), "other-key".into()),
+        ]);
+        let mut cfg = AppConfig::load_from_sources(
+            PathBuf::from("."), None, None, &env, &CliOverrides::default(),
+        ).unwrap();
+        assert_eq!(cfg.active_settings().model, "ecliven/auto");
+        assert_eq!(cfg.active_settings().base_url, "https://gateway.ecliven.com/v1");
+        assert_eq!(cfg.active_settings().api_key.as_deref(), Some("gateway-key"));
+        cfg.set_model_ref("anthropic/test-model");
+        assert_eq!(cfg.active_model_label(), "gateway/anthropic/test-model");
+        cfg.set_model_ref("ecliven/auto");
+        let provider = crate::ai::registry::build_provider(&cfg).unwrap();
+        assert_eq!(provider.name(), "gateway");
+        assert_eq!(provider.model(), "ecliven/auto");
     }
 
     #[test]

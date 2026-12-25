@@ -30,6 +30,8 @@ pub async fn fetch_models_for_config(config: &AppConfig) -> Vec<ModelOption> {
         ProviderKind::AgyCli => fetch_agy_models(&settings.base_url).await,
         ProviderKind::OpenCodeCli => fetch_opencode_models(&settings.base_url).await,
         ProviderKind::Ollama => fetch_ollama_models(&settings.base_url).await,
+        ProviderKind::Gateway => fetch_openai_compatible_models(&settings.base_url, None).await,
+        ProviderKind::OpenAi | ProviderKind::OpenRouter if settings.api_key.is_none() => Vec::new(),
         ProviderKind::OpenAi | ProviderKind::OpenRouter => {
             fetch_openai_compatible_models(&settings.base_url, settings.api_key.as_deref()).await
         }
@@ -77,6 +79,7 @@ pub fn curated_fallback_models(kind: ProviderKind) -> Vec<ModelOption> {
             ModelOption::new("o3", "o3"),
             ModelOption::new("o4-mini", "o4-mini"),
         ],
+        ProviderKind::Gateway => vec![ModelOption::new(kind.default_model(), "Ecliven Auto (fallback)")],
         ProviderKind::OpenRouter => vec![
             ModelOption::new("anthropic/claude-sonnet-4", "Claude Sonnet 4"),
             ModelOption::new("openai/gpt-4.1", "GPT-4.1"),
@@ -259,14 +262,15 @@ async fn fetch_ollama_models(base_url: &str) -> Vec<ModelOption> {
 }
 
 async fn fetch_openai_compatible_models(base_url: &str, api_key: Option<&str>) -> Vec<ModelOption> {
-    let Some(key) = api_key else {
-        return Vec::new();
-    };
     let Ok(client) = Client::builder().timeout(Duration::from_secs(4)).build() else {
         return Vec::new();
     };
     let url = format!("{}/models", base_url.trim_end_matches('/'));
-    let Ok(resp) = client.get(&url).bearer_auth(key).send().await else {
+    let mut request = client.get(&url);
+    if let Some(key) = api_key {
+        request = request.bearer_auth(key);
+    }
+    let Ok(resp) = request.send().await else {
         return Vec::new();
     };
     let Ok(json) = resp.json::<Value>().await else {

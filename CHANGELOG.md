@@ -6,6 +6,11 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). E
 
 ## [0.5.2] - 2026-12-24 (Beta)
 
+### Cambiado
+
+- El cliente de streaming compatible con OpenAI conserva caracteres UTF-8 divididos entre paquetes y comunica los errores recibidos durante la respuesta.
+- El eclipse ASCII de bienvenida ajusta el anillo al tamaño de la terminal y muestra una corona con rayos, destellos y un disco solar sombreado.
+
 ### Seguridad
 
 - El `git status` automático de cada turno se ejecuta ahora con `core.fsmonitor` y la caché de archivos sin seguimiento desactivados, dentro del sandbox en solo lectura y sin red. En macOS, el perfil de Seatbelt de `workspace-write` niega la escritura en `.git`.
@@ -14,6 +19,7 @@ Formato basado en [Keep a Changelog](https://keepachangelog.com/es-ES/1.1.0/). E
 
 ### Añadido
 
+- Nuevo proveedor `gateway` para Ecliven Gateway con `ECLIVEN_API_KEY`, modelo predeterminado `ecliven/auto`, catálogo público, herramientas y embeddings.
 - La telemetría opcional incluye ahora el proveedor preferido, el modelo y el modo de aprobación al iniciar la sesión.
 - Nuevo evento `model_usage`: tokens de entrada, salida y caché, y número de peticiones por proveedor y modelo. Se envía cada cinco minutos y al salir (con un límite de 1,5 s). Los nombres de modelo que no son identificadores públicos simples se envían como `custom`.
 
